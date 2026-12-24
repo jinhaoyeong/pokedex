@@ -2,6 +2,7 @@ import "server-only";
 
 import { withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
 import { withEnglishName } from "@/lib/english-card-name.server";
+import { hasPokeInvestKey } from "@/lib/market/pokeinvest-provider";
 import { applySlabEstimatesToCard } from "@/lib/market/apply-slab-estimates.server";
 import { marketFromCatalogPrice, withSoldFinish, type CatalogPrice } from "@/lib/market/catalog-market";
 import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
@@ -102,7 +103,9 @@ export async function withStoredMarket(
       card: await applyMarketSnapshotToCard(bare, snapshots, daily),
       complete: false,
       lookUp: async () => {
-        const found = await lookUpCard(card, stored, hasPrice ? SHORT_WAIT_MS : undefined);
+        // With a key the grades nearly always come, so they are worth the full wait.
+        const isShort = hasPrice && !hasPokeInvestKey();
+        const found = await lookUpCard(card, stored, isShort ? SHORT_WAIT_MS : undefined);
         if (found) {
           return finished(new Map([[card.slug, found]]));
         }
