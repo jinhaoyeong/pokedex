@@ -30,13 +30,21 @@ a `DATABASE_URL`, from any Postgres host, it sets up that database instead.
 ## Neon accounts made through Vercel
 
 Neon refuses to create projects in an organization that Vercel manages ("organization
-is managed by Vercel"). The command prints the clicks instead: in the Vercel project,
-Storage > Create Database > Neon, Singapore, free plan, named `pokepokedex`, connected
-to the project. Then run the command again: it finds the project by name and fills it.
-Connecting it also sets `DATABASE_URL` for the live site, so step 3 below is only a
-redeploy. If Vercel says `DATABASE_URL` already exists, that is the old Supabase value;
-the user removes it first. Other projects in that organization belong to other apps:
-never use or change them.
+is managed by Vercel"). The command prints these steps for the user instead:
+
+1. Open https://vercel.com/marketplace/neon and click Install.
+2. Choose Singapore, turn Auth off (this app signs people in with Clerk) and keep the
+   Free plan. The plan applies to every database in the installation, so changing it
+   also changes the user's other apps.
+3. Set Resource Name to `pokepokedex`, then Create.
+4. Connect it to this app's Vercel project for Production and Preview. Leave Connection
+   Name empty, because it would rename `DATABASE_URL`, and leave database branches for
+   Preview off, so previews read the filled database.
+
+Then run the command again: it finds the project by name and fills it. The live site
+already has its `DATABASE_URL`, so step 3 below is only a redeploy. If Vercel says a
+variable already exists, it is an old Supabase value; the user removes it first. Other
+projects in that organization belong to other apps: never use or change them.
 
 ## Steps
 
