@@ -45,9 +45,13 @@ is managed by Vercel"). The command prints these steps for the user instead:
    Preview off, so previews read the filled database.
 
 Then run the command again: it finds the project by name and fills it. The live site
-already has its `DATABASE_URL`, so step 3 below is only a redeploy. If Vercel says a
-variable already exists, it is an old Supabase value; the user removes it first. Other
+already has its `DATABASE_URL`, so step 3 below is only a redeploy. Other
 projects in that organization belong to other apps: never use or change them.
+
+If Vercel says the project already has `DATABASE_URL`, an old database is still set. The
+user renames it to `OLD_DATABASE_URL` under Settings > Environment Variables, which keeps
+its value, then connects again. A Connection Name gets past the message too, but the app
+would not find the address.
 
 ## Steps
 
