@@ -75,6 +75,7 @@ Connection Name gets past the message too, but the app would not find the addres
 | The project has another name | `NEON_PROJECT_ID=<id> npm run db:setup` |
 | `ECONNREFUSED`, `ENOTFOUND` or a timeout | The saved address is wrong or that database is down. To start over on Neon, the user removes the `DATABASE_URL` line from `.env.local` and runs it again |
 | `extension "vector" is not available` | That host lacks an extension the app needs (`vector` and `pg_trgm`). Use Neon |
+| Live pages lack stored prices, local ones have them | The site runs far from the database. `regions` in `vercel.json` must be the one nearest to it (`sin1` for Singapore) |
 | `relation ... does not exist` | The tables are missing: run it again |
 
 Connection rules live in `src/db/connection-options.ts`, the tables in `drizzle/`.
