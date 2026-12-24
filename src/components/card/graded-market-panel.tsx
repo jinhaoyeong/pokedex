@@ -938,6 +938,7 @@ export function GradedMarketPanel({
     resolvedLoadingLiveMarket ||
     Boolean(sharedMarket?.isLoadingCore) ||
     resolvedLoadingFullMarket;
+  const isRefreshingPopulation = isRefreshingMarket || Boolean(sharedMarket?.isCheckingPopulation);
   const populationHasSignal = hasPopulationSignal(displayCard.psaPopulation);
   const englishParallelPopulation = displayCard.populationBreakdown?.englishParallel;
   const englishParallelTotal = englishParallelPopulation
@@ -1044,7 +1045,7 @@ export function GradedMarketPanel({
   const populationTotalLabel = populationTotalIsCount
     ? filteredPopulationTotal.toLocaleString()
     : populationGraderFilter === "all"
-      ? getPopulationTotalLabel(displayCard, isRefreshingMarket)
+      ? getPopulationTotalLabel(displayCard, isRefreshingPopulation)
       : resolvedLoadingLiveMarket
         ? "Checking"
         : "—";
@@ -1336,7 +1337,7 @@ export function GradedMarketPanel({
               </div>
             ) : displayCard.psaPopulation.warning &&
               populationGraderFilter === "all" &&
-              !isRefreshingMarket ? (
+              !isRefreshingPopulation ? (
               <div className="mx-block">
                 <p className="mx-note">{displayCard.psaPopulation.warning}</p>
               </div>
@@ -1383,17 +1384,17 @@ export function GradedMarketPanel({
                   {populationEmptyStateCopy(
                     populationGraderFilter,
                     displayCard.psaPopulation,
-                    isRefreshingMarket,
+                    isRefreshingPopulation,
                     hasMarketFallbackEvidence(displayCard),
                     // Pages only read stored data, so "timed out, retry" would promise
                     // something that a retry cannot do.
                     sourceFailure?.kind === "timeout" ? undefined : sourceFailure?.copy,
                   )}
                 </p>
-                {!isRefreshingMarket ? (
+                {!isRefreshingPopulation ? (
                   <CopyablePrintQuery query={buildExactPrintPopulationQuery(displayCard)} />
                 ) : null}
-                {!isRefreshingMarket &&
+                {!isRefreshingPopulation &&
                 !filteredPopulationGrades.length &&
                 populationGraderFilter === "all" &&
                 populationFallbackStats.length ? (

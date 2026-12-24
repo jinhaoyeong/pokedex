@@ -714,6 +714,8 @@ export function useCardGradingMarket(card: TcgCard) {
   const enrichedCard = enrichedState.sourceSlug === card.slug ? enrichedState.card : sanitizedCard;
   const [isLoadingCore, setIsLoadingCore] = useState(needsEnrichment);
   const [isLoadingFull, setIsLoadingFull] = useState(false);
+  /** True until the census has answered, so the page never says there is none too early. */
+  const [isCheckingPopulation, setIsCheckingPopulation] = useState(false);
   // Verified price from /api/price, applied over the grading-market consensus.
   const priceOverrideRef = useRef(0);
   const pricePayloadRef = useRef<PriceLookupPayload | null>(null);
@@ -854,6 +856,7 @@ export function useCardGradingMarket(card: TcgCard) {
   const fetchPopulationCensus = useCallback(
     async (signal: AbortSignal) => {
       const activeCard = marketCardRef.current;
+      setIsCheckingPopulation(true);
       try {
         const response = await fetch(
           `/api/grading-population?${buildGradingPopulationParams(activeCard).toString()}`,
@@ -900,6 +903,10 @@ export function useCardGradingMarket(card: TcgCard) {
         });
       } catch {
         // A census we could not reach leaves the panel exactly as it was.
+      } finally {
+        if (!signal.aborted) {
+          setIsCheckingPopulation(false);
+        }
       }
     },
     [],
@@ -985,6 +992,7 @@ export function useCardGradingMarket(card: TcgCard) {
         };
       });
       setIsLoadingCore(activeNeedsEnrichment && !alreadyComplete);
+      setIsCheckingPopulation(false);
       setIsLoadingFull(false);
     });
 
@@ -1160,6 +1168,7 @@ export function useCardGradingMarket(card: TcgCard) {
     enrichedCard: resolvedCard,
     isLoadingCore: needsEnrichment ? isLoadingCore : false,
     isLoadingFull,
+    isCheckingPopulation,
     headlinePriceUsd: getHeadlineMarketPriceUsd(resolvedCard),
     priceConsensus: resolvedCard.priceConsensus,
     requestFullMarket,
