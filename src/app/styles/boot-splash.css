@@ -1,0 +1,391 @@
+/* === App boot splash === */
+.app-shell--booting {
+  opacity: 0;
+}
+
+html.app-ready .app-shell--booting {
+  opacity: 1;
+  transition: opacity 0.4s ease;
+}
+
+.app-boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  transition:
+    opacity 0.36s ease,
+    visibility 0.36s ease;
+}
+
+html.app-ready .app-boot-splash {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.app-boot-splash__backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(239, 35, 60, 0.12), transparent 40%),
+    radial-gradient(140% 130% at 50% -10%, #181818 0%, #0c0c0c 42%, #000000 100%);
+}
+
+.app-boot-splash__panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: min(100%, 22rem);
+  flex-direction: column;
+  align-items: center;
+  gap: 1.05rem;
+  text-align: center;
+}
+
+.app-boot-splash__brand {
+  position: relative;
+  margin: 0.4rem 0 0;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  background: linear-gradient(180deg, #fff7e0 0%, #ffd76a 55%, #e8a93c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.app-boot-splash__status {
+  margin: 0;
+  min-height: 1.35rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: rgba(232, 224, 208, 0.72);
+}
+
+.app-boot-splash__progress {
+  width: 100%;
+  height: 0.42rem;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.app-boot-splash__progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #b80d0d 0%, #ef233c 40%, #ffcb05 100%);
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-boot-splash--opening .app-boot-splash__progress,
+.app-boot-splash--opening .app-boot-splash__status {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+/* The ball. Its shapes are moved by openingKeyframes() in pokeball-opening.ts;
+   the 4rem radius and the 0.26rem ink line have to match the numbers there. */
+.boot-ball {
+  --ink: #141414;
+  position: relative;
+  width: 8rem;
+  height: 8rem;
+}
+
+.boot-ball__squash,
+.boot-ball__body,
+.boot-ball__layer,
+.boot-ball__ring {
+  position: absolute;
+  inset: 0;
+}
+
+.boot-ball__squash {
+  transform-origin: 50% 100%;
+}
+
+/* A half shows its part of one round, two-tone ball. */
+.boot-ball__half {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 50%;
+  overflow: hidden;
+  border: 0.26rem solid var(--ink);
+}
+
+.boot-ball__half--lid {
+  top: 0;
+  border-bottom: 0;
+  border-radius: 4rem 4rem 0 0;
+}
+
+.boot-ball__half--bowl {
+  bottom: 0;
+  border-top: 0;
+  border-radius: 0 0 4rem 4rem;
+}
+
+.boot-ball__light {
+  position: absolute;
+  left: -0.26rem;
+  width: 8rem;
+  height: 8rem;
+}
+
+.boot-ball__light--lid {
+  top: -0.26rem;
+  background:
+    radial-gradient(ellipse 0.95rem 0.5rem at 2.35rem 1.75rem, #ffd9dc 0 96%, transparent 100%),
+    radial-gradient(circle at 1.35rem 2.75rem, #ffd9dc 0 0.2rem, transparent 0.24rem),
+    radial-gradient(circle at 34% 32%, #ff4a57 0 34%, #ee2a3c 34.8% 58%, #c21b31 58.8%);
+}
+
+.boot-ball__light--bowl {
+  bottom: -0.26rem;
+  background: radial-gradient(circle at 34% 32%, #ffffff 0 52%, #e4e9f1 52.8% 68%, #c5cedc 68.8%);
+}
+
+.boot-ball__band {
+  position: absolute;
+  top: 50%;
+  left: 0.1rem;
+  right: 0.1rem;
+  height: 0.5rem;
+  margin-top: -0.25rem;
+  background: var(--ink);
+}
+
+/* Joins the lid to the back of the bowl. Out of sight until the lid lifts. */
+.boot-ball__hinge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1.5rem;
+  height: 0.5rem;
+  margin: -0.25rem -0.75rem;
+  border: 0.13rem solid var(--ink);
+  border-radius: 0.2rem;
+  background: #98a3b5;
+  opacity: 0;
+}
+
+/* The openings lie flat until the lid lifts. */
+.boot-ball__ring {
+  border-radius: 50%;
+  transform: scaleY(0);
+}
+
+.boot-ball__ring--ink {
+  background: var(--ink);
+}
+
+.boot-ball__ring--lid,
+.boot-ball__ring--bowl {
+  inset: 0.26rem;
+  border: 0.36rem solid #dfe5ee;
+}
+
+.boot-ball__ring--lid {
+  border-color: #cfd6e2;
+  background: radial-gradient(ellipse 78% 58% at 50% 106%, #ffcf7d 0 34%, #b8432f 35% 72%, #6b1c28 73% 118%, #4d121d 119%);
+}
+
+.boot-ball__ring--bowl {
+  background: radial-gradient(ellipse at 50% 60%, #ffffff 0 30%, #ffeeb0 31% 58%, #ffcb3d 59%);
+}
+
+.boot-ball__button {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2.3rem;
+  height: 2.3rem;
+  margin: -1.15rem;
+  border: 0.36rem solid var(--ink);
+  border-radius: 50%;
+  background: #f7f9fc;
+}
+
+.boot-ball__button-lamp {
+  position: absolute;
+  inset: 0.28rem;
+  border: 0.1rem solid #aab4c4;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.boot-ball__button-lamp::after {
+  content: "";
+  position: absolute;
+  inset: -0.1rem;
+  border-radius: 50%;
+  background: #ff3b4b;
+  opacity: 0;
+  animation: boot-ball-lamp 1.5s linear infinite;
+}
+
+.boot-ball__shadow {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: -0.55rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.boot-ball__halo {
+  position: absolute;
+  inset: -45%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 214, 110, 0.24), rgba(239, 35, 60, 0.1) 45%, transparent 68%);
+}
+
+.boot-ball__beam {
+  position: absolute;
+  left: -14%;
+  right: -14%;
+  bottom: 50%;
+  height: 8.4rem;
+  background: linear-gradient(0deg, rgba(255, 240, 190, 0.62), rgba(255, 222, 130, 0.24) 45%, transparent 92%);
+  clip-path: polygon(26% 100%, 74% 100%, 100% 0, 0 0);
+  opacity: 0;
+  transform: scaleY(0);
+  transform-origin: 50% 100%;
+}
+
+.boot-ball__sparks {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.boot-ball__sparks i {
+  position: absolute;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2);
+  border-radius: 50%;
+  background: #ffe9a6;
+  opacity: 0;
+}
+
+.boot-ball__sparks .boot-ball__star {
+  border-radius: 0;
+  background: #ffffff;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+}
+
+/* Three rocks, then a pause, like a ball that has just caught something. The
+   ball rolls as far as it turns, and the light on it stays where it is. */
+.boot-ball__body {
+  animation: boot-ball-rock 1.5s ease-in-out infinite;
+}
+
+.boot-ball__light {
+  animation: boot-ball-light 1.5s ease-in-out infinite;
+}
+
+.boot-ball__shadow {
+  animation: boot-ball-shadow 1.5s ease-in-out infinite;
+}
+
+@keyframes boot-ball-rock {
+  0%, 64%, 100% { transform: translateX(0) rotate(0deg); }
+  10% { transform: translateX(-12.2%) rotate(-14deg); }
+  24% { transform: translateX(12.2%) rotate(14deg); }
+  38% { transform: translateX(-8.7%) rotate(-10deg); }
+  50% { transform: translateX(5.2%) rotate(6deg); }
+}
+
+@keyframes boot-ball-light {
+  0%, 64%, 100% { transform: rotate(0deg); }
+  10% { transform: rotate(14deg); }
+  24% { transform: rotate(-14deg); }
+  38% { transform: rotate(10deg); }
+  50% { transform: rotate(-6deg); }
+}
+
+@keyframes boot-ball-shadow {
+  0%, 64%, 100% { transform: translateX(0); }
+  10% { transform: translateX(-16%); }
+  24% { transform: translateX(16%); }
+  38% { transform: translateX(-11.4%); }
+  50% { transform: translateX(6.8%); }
+}
+
+@keyframes boot-ball-lamp {
+  0%, 66%, 100% { opacity: 0; }
+  74%, 86% { opacity: 1; }
+}
+
+.boot-ball--open .boot-ball__squash {
+  animation: boot-ball-pop 0.65s both;
+}
+
+.boot-ball--open .boot-ball__band {
+  opacity: 0;
+  transition: opacity 0.05s linear calc(var(--settle) + 0.03s);
+}
+
+.boot-ball--open .boot-ball__hinge {
+  opacity: 1;
+  transition: opacity 0.05s linear calc(var(--settle) + 0.08s);
+}
+
+.boot-ball--open .boot-ball__button-lamp::after {
+  background: #ffffff;
+  animation: none;
+}
+
+.boot-ball--open .boot-ball__halo {
+  animation: boot-ball-halo 0.8s ease-out var(--settle) both;
+}
+
+.boot-ball--open .boot-ball__beam {
+  animation: boot-ball-beam 0.8s cubic-bezier(0.2, 0.8, 0.3, 1) calc(var(--settle) + 0.08s) both;
+}
+
+.boot-ball--open .boot-ball__sparks i {
+  animation: boot-ball-spark 0.72s cubic-bezier(0.15, 0.7, 0.3, 1) calc(var(--settle) + 0.1s + var(--delay)) both;
+}
+
+/* A crouch while it comes to rest, then a hop as the lid springs up. */
+@keyframes boot-ball-pop {
+  0% { transform: scale(1); animation-timing-function: ease-out; }
+  20% { transform: scale(1.08, 0.9); animation-timing-function: ease-out; }
+  42% { transform: translateY(-5%) scale(0.96, 1.05); animation-timing-function: ease-in-out; }
+  70% { transform: scale(1.03, 0.97); animation-timing-function: ease-out; }
+  100% { transform: scale(1); }
+}
+
+@keyframes boot-ball-halo {
+  from { transform: scale(1); }
+  to { transform: scale(1.7); }
+}
+
+@keyframes boot-ball-beam {
+  0% { opacity: 0; transform: scaleY(0); }
+  40%, 100% { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes boot-ball-spark {
+  0% { opacity: 0; transform: translateY(-1rem) scale(0.3); }
+  25% { opacity: 1; }
+  70% { opacity: 1; transform: translate(var(--x), var(--y)) scale(1) rotate(45deg); }
+  100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 0.5rem)) scale(0.2) rotate(70deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-ball *,
+  .boot-ball *::after {
+    animation: none !important;
+  }
+}

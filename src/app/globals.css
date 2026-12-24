@@ -3,6 +3,7 @@
 @import "./styles/base.css";
 @import "./styles/layout-and-features.css";
 @import "./styles/theme-overrides.css";
+@import "./styles/boot-splash.css";
 @import "./styles/controls-and-panels.css";
 @import "./styles/holo-and-mobile-polish.css";
 @import "./styles/ledger-and-slab.css";

@@ -6,9 +6,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
 } from "react";
 
+import { BootPokeball, OPENING_REVEAL_MS } from "@/components/boot-pokeball";
 import {
   hasBootSessionReady,
   markBootSessionReady,
@@ -20,31 +20,13 @@ import {
 import { listCardImageDisplaySrc } from "@/lib/list-card-image";
 import type { CardLanguageFilter, LiveSearchResponse, TcgCard, TcgSet } from "@/types/pokemon";
 
-const MIN_LOAD_MS = 280;
+/** Long enough to see the ball rock, even when everything is already cached. */
+const MIN_LOAD_MS = 600;
 const MAX_LOAD_MS = 2_400;
-const OPEN_ANIMATION_MS = 420;
+/** How long the splash takes to fade out over the app, as in boot-splash.css. */
+const FADE_MS = 360;
 
 type BootPhase = "loading" | "opening" | "done";
-
-type SparkStyle = CSSProperties & {
-  "--a": string;
-  "--d": string;
-  "--s": string;
-  "--c": string;
-  "--t": string;
-};
-
-const BOOT_SPARKS = [
-  { angle: "-150deg", distance: "5.4rem", size: "3px", color: "#ffffff", delay: "0ms" },
-  { angle: "-118deg", distance: "6.2rem", size: "4px", color: "#ffcb05", delay: "28ms" },
-  { angle: "-82deg", distance: "5.9rem", size: "3px", color: "#fff4c2", delay: "8ms" },
-  { angle: "-42deg", distance: "6.8rem", size: "5px", color: "#ffffff", delay: "42ms" },
-  { angle: "-8deg", distance: "5.6rem", size: "3px", color: "#ff9f1c", delay: "18ms" },
-  { angle: "30deg", distance: "6.4rem", size: "4px", color: "#ffffff", delay: "62ms" },
-  { angle: "70deg", distance: "5.8rem", size: "3px", color: "#ffcb05", delay: "35ms" },
-  { angle: "108deg", distance: "6.7rem", size: "4px", color: "#fff4c2", delay: "74ms" },
-  { angle: "146deg", distance: "5.5rem", size: "3px", color: "#ffffff", delay: "20ms" },
-] as const;
 
 type BootstrapPayload = {
   setsByLanguage?: Partial<Record<CardLanguageFilter, TcgSet[]>>;
@@ -144,12 +126,25 @@ export function AppBootSplash() {
       setStatusText("Gotcha!");
       setPhase("opening");
 
-      window.setTimeout(() => {
+      const finish = () => {
         markBootSessionReady();
         document.documentElement.classList.add("app-ready");
         window.dispatchEvent(new Event("pokedex-boot-complete"));
         setPhase("done");
-      }, blockOnSplash ? OPEN_ANIMATION_MS : 0);
+      };
+      if (!blockOnSplash) {
+        window.setTimeout(finish, 0);
+        return;
+      }
+      // The app fades in behind the open ball. The splash leaves once it is out of sight.
+      const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.setTimeout(
+        () => {
+          document.documentElement.classList.add("app-ready");
+          window.setTimeout(finish, FADE_MS);
+        },
+        isStill ? 0 : OPENING_REVEAL_MS,
+      );
     };
 
     const scheduleOpen = () => {
@@ -289,65 +284,8 @@ export function AppBootSplash() {
       aria-busy={phase === "loading"}
     >
       <div className="app-boot-splash__backdrop" />
-      <div className="app-boot-splash__sparkles" aria-hidden="true" />
       <div className="app-boot-splash__panel">
-        <div
-          className={[
-            "app-boot-pokeball",
-            phase === "loading" ? "app-boot-pokeball--loading" : "",
-            phase === "opening" ? "app-boot-pokeball--open" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          aria-hidden="true"
-        >
-          <span className="app-boot-pokeball__halo" />
-          <span className="app-boot-pokeball__rays" />
-          <span className="app-boot-pokeball__beam" />
-          <span className="app-boot-pokeball__flash" />
-          <span className="app-boot-pokeball__shock" />
-          <span className="app-boot-pokeball__shock app-boot-pokeball__shock--2" />
-          <span className="app-boot-pokeball__sparks">
-            {BOOT_SPARKS.map((spark, index) => (
-              <i
-                key={`${spark.angle}-${index}`}
-                style={
-                  {
-                    "--a": spark.angle,
-                    "--d": spark.distance,
-                    "--s": spark.size,
-                    "--c": spark.color,
-                    "--t": spark.delay,
-                  } as SparkStyle
-                }
-              />
-            ))}
-          </span>
-          <div className="app-boot-pokeball__shell">
-            <div className="app-boot-pokeball__lid">
-              <span className="app-boot-pokeball__lid-face">
-                <span className="app-boot-pokeball__shine" />
-              </span>
-              {/* Painted underside so the open clamshell stays intentional, not a dark void. */}
-              <span className="app-boot-pokeball__lid-inner" aria-hidden="true" />
-              <span className="app-boot-pokeball__lid-rim" />
-              {/* Button rides with the lid so the open state stays one piece. */}
-              <div className="app-boot-pokeball__button">
-                <span className="app-boot-pokeball__button-glow" />
-                <span className="app-boot-pokeball__button-outer" />
-                <span className="app-boot-pokeball__button-inner" />
-              </div>
-            </div>
-            <div className="app-boot-pokeball__bowl">
-              <span className="app-boot-pokeball__bowl-well" />
-              <span className="app-boot-pokeball__bowl-rim" />
-            </div>
-            <span className="app-boot-pokeball__cavity" aria-hidden="true" />
-            <span className="app-boot-pokeball__core" />
-            <span className="app-boot-pokeball__seam" />
-            <span className="app-boot-pokeball__crack" />
-          </div>
-        </div>
+        <BootPokeball opening={phase === "opening"} />
 
         <p className="app-boot-splash__brand pokemon-display-title">PokePokedex</p>
         <p className="app-boot-splash__status">{statusText}</p>
