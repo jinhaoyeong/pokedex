@@ -480,6 +480,8 @@ export function applySelectedFinish(card: TcgCard, finish: CardFinishId): TcgCar
       note: `Looking up ${FINISH_META[finish].label} population for this print.`,
     },
     priceHistory: card.priceHistory,
+    // The move was measured on the finish the card already had.
+    weekMove: !card.finish || card.finish === finish ? card.weekMove : null,
     marketHistory: undefined,
     historyUnavailable: undefined,
     priceConsensus:

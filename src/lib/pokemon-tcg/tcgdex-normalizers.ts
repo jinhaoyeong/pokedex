@@ -416,10 +416,10 @@ export function getTcgdexCardImage({
 export async function fetchTcgdexDetailCardsFromBriefs(
   briefs: TcgdexCardBrief[],
   language: CardLanguageCode,
-  options: { deadlineMs?: number; perCardTimeoutMs?: number } = {},
+  options: { deadlineMs?: number; perCardTimeoutMs?: number; concurrency?: number } = {},
 ) {
   const apiLanguage = resolveTcgdexApiLanguage(language);
-  const detailConcurrency = 14;
+  const detailConcurrency = options.concurrency ?? 14;
   const deadlineMs = options.deadlineMs;
   const perCardTimeoutMs = options.perCardTimeoutMs ?? TCGDEX_DETAIL_CARD_TIMEOUT_MS;
   const startedAt = Date.now();

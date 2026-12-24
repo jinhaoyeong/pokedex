@@ -14,6 +14,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { ClientPrice, CurrencyLabel } from "@/components/client-price";
+import { PokeInvestCredit } from "@/components/pokeinvest-credit";
+import { isPokeInvestSource } from "@/lib/market/pokeinvest-credit";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { usePrintOnView } from "@/components/fx/use-print-on-view";
 import {
@@ -1255,6 +1257,9 @@ export function PortfolioClient() {
             document.body,
           )
         : null}
+      {enrichedItems.some((item) => isPokeInvestSource(item.marketSource)) ? (
+        <PokeInvestCredit className="mt-4 text-xs text-slate-400" />
+      ) : null}
     </div>
   );
 }

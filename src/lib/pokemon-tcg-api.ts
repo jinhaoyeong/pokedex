@@ -100,6 +100,11 @@ import {
   getSnapshotTrendingResponse,
   overlaySnapshotPrices,
 } from "@/lib/market/market-snapshot-overlay.server";
+import {
+  isSamePrint,
+  quoteFromTcgdexCard,
+  withSnapshotMarket,
+} from "@/lib/market/market-snapshot";
 import { hydrateJapaneseTcgdexListPrices } from "@/lib/price/japanese-list-price.server";
 import {
   inferEnglishNameFromTcgdexLocalizedName,
@@ -1273,20 +1278,28 @@ function isoDaysAgo(days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function buildPriceHistory(card: PokemonTcgCardApiResponse["data"][number]) {
-  const currentValue = getUsdMarketPrice(card);
-  const cardmarket = card.cardmarket?.prices;
-  const catalogTrend = convertCardmarketToUsd(cardmarket?.trendPrice) ?? currentValue;
+/**
+ * One marketplace per line: Cardmarket's averages only lead up to a Cardmarket
+ * price. In front of a TCGPlayer price they would read as a move that never happened.
+ */
+export function buildPriceHistory(card: PokemonTcgCardApiResponse["data"][number]) {
+  const today = { date: isoDaysAgo(0), value: getUsdMarketPrice(card) };
+  if (getPrimaryAlignedTcgMarketPrices(card).length) {
+    return [today];
+  }
 
+  const cardmarket = card.cardmarket?.prices;
+  const averages: Array<[number, number | undefined]> = [
+    [30, cardmarket?.avg30],
+    [7, cardmarket?.avg7],
+    [1, cardmarket?.avg1],
+  ];
   return [
-    { date: isoDaysAgo(30), value: convertCardmarketToUsd(cardmarket?.avg30) ?? currentValue },
-    { date: isoDaysAgo(14), value: catalogTrend },
-    { date: isoDaysAgo(7), value: convertCardmarketToUsd(cardmarket?.avg7) ?? catalogTrend },
-    { date: isoDaysAgo(1), value: convertCardmarketToUsd(cardmarket?.avg1) ?? catalogTrend },
-    {
-      date: isoDaysAgo(0),
-      value: currentValue,
-    },
+    ...averages.flatMap(([days, average]) => {
+      const value = convertCardmarketToUsd(average);
+      return value ? [{ date: isoDaysAgo(days), value }] : [];
+    }),
+    today,
   ];
 }
 
@@ -2340,7 +2353,7 @@ const SET_SORT_GUIDE_BUDGET_MS = 3_000;
 const SET_SORT_GUIDE_CARD_TIMEOUT_MS = 800;
 const SET_SORT_GUIDE_RARITY_PATTERN =
   /special illustration|illustration rare|hyper rare|secret rare|art rare|ultra rare|double rare|triple rare|mega attack/i;
-const SEARCH_CACHE_KEY_VERSION = "v70";
+const SEARCH_CACHE_KEY_VERSION = "v71";
 
 const setPriceSortCache = new Map<
   string,
@@ -2380,6 +2393,9 @@ const SEARCH_FALLBACK_TIMEOUT_MS =
 const TRENDING_UPSTREAM_DEADLINE_MS = 2_800;
 /** The landing streams a bundled fallback, so it can give live momentum a little longer. */
 const TRENDING_PRIMARY_TIMEOUT_MS = 3_200;
+/** Left over after the TCGdex refresh so ranking still lands inside the primary timeout. */
+const TRENDING_REFRESH_MARGIN_MS = 200;
+const TRENDING_REFRESH_MIN_MS = 250;
 /** Extra identities so 7-day momentum ranking has a real pool, not one API page of grails. */
 const TRENDING_POOL_SIZE = 32;
 /**
@@ -4254,6 +4270,39 @@ async function fetchEnglishTrendingCatalog(sort: SearchSortOption) {
   throw lastError;
 }
 
+/**
+ * The Pokemon TCG API still lists the prints but no longer updates their prices,
+ * so the landing takes today's price and 7-day move from TCGdex. A print TCGdex
+ * does not answer for in time keeps its catalog price and shows no move.
+ */
+async function refreshTrendingFromTcgdex(cards: TcgCard[], budgetMs: number): Promise<TcgCard[]> {
+  if (budgetMs < TRENDING_REFRESH_MIN_MS) {
+    return cards;
+  }
+
+  const details = await fetchTcgdexDetailCardsFromBriefs(
+    cards.map((card) => ({
+      id: preferTcgdexCardLookupId(card.id),
+      localId: card.collectorNumber,
+      name: card.name,
+    })),
+    "en",
+    { concurrency: cards.length, perCardTimeoutMs: budgetMs },
+  ).catch(() => [] as TcgdexCardResponse[]);
+  const detailById = new Map(details.map((detail) => [detail.id, detail]));
+
+  return cards.map((card) => {
+    const detail = detailById.get(preferTcgdexCardLookupId(card.id));
+    const quote =
+      detail && card.finish && isSamePrint(card, detail)
+        ? quoteFromTcgdexCard(detail, card.finish, Date.now())
+        : null;
+    return quote
+      ? withSnapshotMarket(card, { ...quote, weekMove: quote.averageMove, priceHistory: [] })
+      : card;
+  });
+}
+
 function finalizeEnglishTrendingResults(
   results: SearchResult[],
   sort: SearchSortOption,
@@ -4313,7 +4362,7 @@ function normalizeTcgdexCard(
     }
   }
 
-  return attachFinishMarketsToCard({
+  const normalized = attachFinishMarketsToCard({
     id: card.id,
     slug: buildLocalizedSlug(language, card.id),
     language,
@@ -4402,6 +4451,12 @@ function normalizeTcgdexCard(
     priceMap: card.pricing?.tcgplayer,
     variantIds: extractFinishIdsFromTcgdexVariants(card.variants),
   });
+
+  return {
+    ...normalized,
+    weekMove:
+      quoteFromTcgdexCard(card, normalized.finish ?? "normal", Date.now())?.averageMove ?? null,
+  };
 }
 
 async function fetchJson<T>(
@@ -8341,6 +8396,7 @@ async function searchLiveCardsUncached(
   }
 
   if (!cleanQuery && !effectiveSetFilter) {
+    const startedAt = Date.now();
     try {
       const payload = await Promise.race([
         fetchEnglishTrendingCatalog(sort),
@@ -8359,7 +8415,15 @@ async function searchLiveCardsUncached(
         : [];
 
       if (pricedResults.length) {
-        return finalizeEnglishTrendingResults(pricedResults, sort, normalizedPage);
+        const refreshed = await refreshTrendingFromTcgdex(
+          pricedResults.map((result) => result.card),
+          TRENDING_PRIMARY_TIMEOUT_MS - TRENDING_REFRESH_MARGIN_MS - (Date.now() - startedAt),
+        );
+        return finalizeEnglishTrendingResults(
+          pricedResults.map((result, index) => ({ ...result, card: refreshed[index] ?? result.card })),
+          sort,
+          normalizedPage,
+        );
       }
     } catch (error) {
       logSearchDegradation("english trending catalog failed", error, {

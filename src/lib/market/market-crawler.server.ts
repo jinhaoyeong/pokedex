@@ -11,6 +11,7 @@ import {
 import {
   buildSnapshotCard,
   canonicalSnapshotSlug,
+  isFreshTimestamp,
   isSamePrint,
   quoteFromTcgdexCard,
   resolveWeekMove,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/market/market-snapshot";
 import {
   readObservations,
+  readStoredPsa,
   recordObservation,
   writeSnapshot,
   type PsaCrawlStatus,
@@ -32,6 +34,7 @@ import {
   fetchPriceChartingMarketPrice,
   isPriceChartingApiConfigured,
 } from "@/lib/market/pricecharting-provider";
+import { createPokeInvestLookup } from "@/lib/market/pokeinvest-provider";
 import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
 import type { TcgdexCardBrief, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
@@ -46,6 +49,8 @@ const TCGDEX_TIMEOUT_MS = 10_000;
 /** PriceCharting asks for one API call a second; a lookup makes up to two. */
 const PRICECHARTING_MIN_INTERVAL_MS = 2_500;
 const HISTORY_POINTS = 60;
+/** Slab prices and counts move slowly and the source's allowance is small. */
+const PSA_REFRESH_MS = 7 * 86_400_000;
 
 export type PsaLookup = {
   status: PsaCrawlStatus;
@@ -163,6 +168,27 @@ async function fetchPsaFromPriceCharting(card: TcgCard, minIntervalMs: number): 
   }
 }
 
+/** PokeInvest first; PriceCharting for prints it does not list or when it fails. */
+function createPsaSource(minIntervalMs: number): CrawlSources["fetchPsa"] {
+  const fromPokeInvest = createPokeInvestLookup(minIntervalMs);
+
+  return async (card) => {
+    let failure: string | undefined;
+    try {
+      const found = await fromPokeInvest(card);
+      if (found) {
+        return { status: "ok", ...found };
+      }
+    } catch (error) {
+      failure = errorMessage(error);
+    }
+    const fallback = await fetchPsaFromPriceCharting(card, minIntervalMs);
+    return fallback.status === "ok" || !failure
+      ? fallback
+      : { ...fallback, status: "error", error: [failure, fallback.error].filter(Boolean).join("; ") };
+  };
+}
+
 /** Sets whose TCGdex id cannot be derived from the Pokemon TCG API id. */
 const TCGDEX_SET_IDS: Record<string, string> = {
   base6: "lc",
@@ -261,7 +287,7 @@ export function createNetworkSources(minIntervalMs: number): CrawlSources {
         : null;
       return card && isSamePrint(target, card) ? card : null;
     },
-    fetchPsa: (card) => fetchPsaFromPriceCharting(card, minIntervalMs),
+    fetchPsa: createPsaSource(minIntervalMs),
   };
 }
 
@@ -330,9 +356,17 @@ export async function crawlCard(
     priceHistory: observedHistory(db, slug, quote.source),
   };
 
-  const lookup = await sources.fetchPsa(card);
+  // Counts at every grade are the complete answer. A total alone is asked about
+  // again on the next crawl, and never replaces a complete answer still in date.
+  const stored = readStoredPsa(db, slug, nowMs);
+  const storedIsComplete = Boolean(stored?.population?.grades.length);
+  const lookup: PsaLookup =
+    storedIsComplete && isFreshTimestamp(stored?.fetchedAt, PSA_REFRESH_MS, nowMs)
+      ? { status: "ok" }
+      : await sources.fetchPsa(card);
+  const isNew = Boolean(lookup.gradedPrices?.length || lookup.population);
   const psa: SnapshotPsa | undefined =
-    lookup.status === "ok"
+    isNew && !(storedIsComplete && !lookup.population?.grades.length)
       ? {
           gradedPrices: lookup.gradedPrices ?? [],
           population: lookup.population ?? null,
@@ -346,7 +380,7 @@ export async function crawlCard(
     status: "ok",
     card,
     market,
-    momentumScore: cardMomentumScore(withSnapshotMarket(card, market), nowMs),
+    momentumScore: cardMomentumScore(withSnapshotMarket(card, market)),
     psaStatus: lookup.status,
     psaError: lookup.error,
     psa,

@@ -115,6 +115,7 @@ export function slimHomePreviewCard(card: TcgCard): TcgCard {
     imageStatus: card.imageStatus,
     marketPriceUsd: headlinePrice,
     portfolioDefaultQuantity: 1,
+    weekMove: card.weekMove,
     priceHistory: (card.priceHistory ?? []).filter((point) => !point.isProjected).slice(-14),
     gradedPrices: [],
     recentSales: [],

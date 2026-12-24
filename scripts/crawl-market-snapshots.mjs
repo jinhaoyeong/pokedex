@@ -17,10 +17,12 @@
  *   CRAWL_DELAY_MS     default 250  (minimum gap between requests to one host)
  *   CRAWL_LANG         default all  (en | ja | all)
  *   CRAWL_TTL_HOURS    default 20   (just under a day, so a daily run is never early)
+ *   POKEINVEST_API_KEY optional     (PSA prices and counts at every grade for more cards)
  */
 import fs from "node:fs";
 import path from "node:path";
 
+import nextEnv from "@next/env";
 import Database from "better-sqlite3";
 
 import {
@@ -29,6 +31,9 @@ import {
   selectCrawlTargets,
 } from "../src/lib/market/market-crawler.server.ts";
 import { openMarketSnapshotDb } from "../src/lib/market/market-snapshot-store.server.ts";
+
+// Next loads .env.local for the app only, and the optional API keys live there.
+nextEnv.loadEnvConfig(process.cwd());
 
 const INDEX_PATH = path.join(process.cwd(), "data", "pokemon-cards-index.sqlite");
 

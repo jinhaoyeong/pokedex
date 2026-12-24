@@ -18,8 +18,11 @@ import {
   rankSearchResultsByTrending,
 } from "@/lib/trending";
 import type {
+  CardFinishId,
   CardLanguageFilter,
+  GradedPrice,
   LiveSearchResponse,
+  PsaPopulationSnapshot,
   SearchResult,
   TcgCard,
 } from "@/types/pokemon";
@@ -83,22 +86,67 @@ export function overlaySnapshotPrices(results: SearchResult[]): SearchResult[] {
   });
 }
 
-function withSnapshotPsa(card: TcgCard, psa: SnapshotPsa): TcgCard {
-  const population = psa.population?.grades.length ? psa.population : null;
-  const counts = new Map(population?.grades.map((grade) => [grade.grade, grade.count]));
+/** A bare total is worth losing the counts at each grade only when those are this far behind. */
+const OUTDATED_CENSUS_RATIO = 1.1;
+
+/** Copies PSA graded, leaving out other graders listed in the same census. */
+function psaCount(census: PsaPopulationSnapshot) {
+  const psa = census.grades.filter(
+    (grade) => grade.service === "PSA" || grade.grade.startsWith("PSA"),
+  );
+  return psa.reduce((sum, grade) => sum + grade.count, 0) || census.totalCertified || 0;
+}
+
+/**
+ * PSA counts only grow, so of two censuses for one print the larger is the later.
+ * The fetch date does not say that: a page fetched today can print old counts. A
+ * collection census is only a stand-in for a certified one.
+ */
+function latestCensus(current: PsaPopulationSnapshot | null, stored: PsaPopulationSnapshot | null) {
+  if (!stored?.totalCertified) {
+    return current;
+  }
+  if (!current || current.populationKind === "collection") {
+    return stored;
+  }
+  const isBareTotal = !stored.grades.length && current.grades.length > 0;
+  return psaCount(stored) > psaCount(current) * (isBareTotal ? OUTDATED_CENSUS_RATIO : 1)
+    ? stored
+    : current;
+}
+
+type PsaSlice = {
+  gradedPrices?: GradedPrice[];
+  psaPopulation?: PsaPopulationSnapshot | null;
+};
+
+function withSnapshotPsa<T extends PsaSlice>(slice: T, psa: SnapshotPsa) {
+  const counts = new Map(psa.population?.grades.map((grade) => [grade.grade, grade.count]));
   const prices = psa.gradedPrices.map((price) => ({
     ...price,
     populationCount: counts.get(price.grade) ?? price.populationCount,
   }));
 
   return {
-    ...card,
-    gradedPrices: mergeGradeRowsByPrecedence(card.gradedPrices, prices),
-    // A verified census already on the card is at least as good as a stored one.
-    ...(population && card.psaPopulation.status !== "verified"
-      ? { psaPopulation: population, gradingPopulation: population }
-      : {}),
+    ...slice,
+    gradedPrices: mergeGradeRowsByPrecedence(slice.gradedPrices ?? [], prices),
+    psaPopulation: latestCensus(slice.psaPopulation ?? null, psa.population),
   };
+}
+
+/**
+ * Stored PSA prices and population for a live grading answer, so a slow or empty
+ * lookup cannot replace them with estimates once the page has loaded.
+ */
+export function applySnapshotPsaToGradingMarket<T extends PsaSlice>(
+  payload: T,
+  print: { slug?: string | null; finish?: CardFinishId | null },
+): T {
+  const snapshot = print.slug ? readSnapshots([print.slug]).get(print.slug) : undefined;
+  // Stored slab data belongs to the crawled finish only.
+  const sameFinish =
+    !print.finish || !snapshot?.card.finish || print.finish === snapshot.card.finish;
+  return snapshot?.psa && sameFinish ? withSnapshotPsa(payload, snapshot.psa) : payload;
 }
 
 /** Card detail: stored raw price, PSA prices and population, with no network calls. */
@@ -111,5 +159,14 @@ export function applyMarketSnapshotToCard(card: TcgCard): TcgCard {
   const priced = snapshot.market ? applySnapshotMarket(card, snapshot.market) : card;
   // Stored slab data belongs to the crawled finish only.
   const sameFinish = !card.finish || !snapshot.card.finish || card.finish === snapshot.card.finish;
-  return snapshot.psa && sameFinish ? withSnapshotPsa(priced, snapshot.psa) : priced;
+  if (!snapshot.psa || !sameFinish) {
+    return priced;
+  }
+  const graded = withSnapshotPsa(priced, snapshot.psa);
+  const psaPopulation = graded.psaPopulation ?? priced.psaPopulation;
+  return {
+    ...graded,
+    psaPopulation,
+    ...(psaPopulation === priced.psaPopulation ? {} : { gradingPopulation: psaPopulation }),
+  };
 }

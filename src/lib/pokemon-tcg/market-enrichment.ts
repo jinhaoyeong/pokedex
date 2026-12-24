@@ -617,21 +617,11 @@ function comparePendingPriceBottom(leftPrice: number, rightPrice: number) {
   return null;
 }
 
+/** Dollars moved over 7 days. A card with no known move sorts as unchanged. */
 function searchPriceChange(card: TcgCard) {
-  if (card.weekMove !== undefined) {
-    const { percent } = card.weekMove ?? { percent: 0 };
-    return card.marketPriceUsd - card.marketPriceUsd / (1 + percent);
-  }
-
-  const values = card.priceHistory
-    .map((point) => point.value)
-    .filter((value) => Number.isFinite(value) && value > 0);
-
-  if (values.length < 2) {
-    return 0;
-  }
-
-  return values[values.length - 1] - values[0];
+  return card.weekMove
+    ? card.marketPriceUsd - card.marketPriceUsd / (1 + card.weekMove.percent)
+    : 0;
 }
 
 export function collectorNumberSortValue(value: string) {

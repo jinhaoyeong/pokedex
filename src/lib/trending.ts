@@ -1,8 +1,6 @@
 import type { LiveSearchResponse, SearchResult, TcgCard } from "@/types/pokemon";
 
 const MIN_TRENDING_PRICE_USD = 2;
-const WEEK_DAYS_MIN = 5;
-const WEEK_DAYS_MAX = 10;
 
 /** Live Dex landing ranked by Cardmarket 7-day momentum, not bundled grails. */
 export const LIVE_TRENDING_MATCH_REASON = "Live 7-day momentum";
@@ -48,37 +46,12 @@ function currentMarketUsd(card: TcgCard) {
   return points.length ? points[points.length - 1]!.value : 0;
 }
 
-function weekBaselineUsd(card: TcgCard, current: number, nowMs: number) {
-  if (card.weekMove !== undefined) {
-    return card.weekMove ? current / (1 + card.weekMove.percent) : current;
-  }
-
-  const points = historyPoints(card);
-  if (!points.length) {
-    return current;
-  }
-
-  const weekPoint = [...points]
-    .reverse()
-    .find((point) => {
-      const age = daysAgo(point.date, nowMs);
-      return age != null && age >= WEEK_DAYS_MIN && age <= WEEK_DAYS_MAX;
-    });
-
-  if (weekPoint) {
-    return weekPoint.value;
-  }
-
-  const older = points.filter((point) => {
-    const age = daysAgo(point.date, nowMs);
-    return age != null && age >= 3;
-  });
-
-  if (older.length) {
-    return older[older.length - 1]!.value;
-  }
-
-  return points[0]?.value ?? current;
+/**
+ * Only `weekMove` counts, because it is measured inside one marketplace. The
+ * price history can mix marketplaces, and the gap between two of them is not a move.
+ */
+function weekBaselineUsd(card: TcgCard, current: number) {
+  return card.weekMove ? current / (1 + card.weekMove.percent) : current;
 }
 
 function recencyBoost(card: TcgCard, nowMs: number) {
@@ -100,20 +73,20 @@ function recencyBoost(card: TcgCard, nowMs: number) {
  * they are. A $20 SIR that jumped 20% outranks a $6k Charizard that barely moved.
  */
 export function cardTrendingScore(card: TcgCard, nowMs = Date.now()) {
-  const momentum = cardMomentumScore(card, nowMs);
+  const momentum = cardMomentumScore(card);
   return currentMarketUsd(card) < MIN_TRENDING_PRICE_USD
     ? 0
     : momentum + recencyBoost(card, nowMs);
 }
 
 /** The 7-day part of {@link cardTrendingScore}: zero for a card that has not moved. */
-export function cardMomentumScore(card: TcgCard, nowMs = Date.now()) {
+export function cardMomentumScore(card: TcgCard) {
   const current = currentMarketUsd(card);
   if (current < MIN_TRENDING_PRICE_USD) {
     return 0;
   }
 
-  const baseline = weekBaselineUsd(card, current, nowMs);
+  const baseline = weekBaselineUsd(card, current);
   const percent = baseline > 0 ? (current - baseline) / baseline : 0;
   const dollar = current - baseline;
   const noisy = Math.abs(percent) < 0.03 && Math.abs(dollar) < 2;
@@ -138,15 +111,15 @@ export function rankSearchResultsByTrending(results: SearchResult[], nowMs = Dat
 
 /**
  * 7-day percent vs the week baseline used by {@link cardTrendingScore}.
- * Returns null when the print is below the trending floor.
+ * Returns null when no move is known or the print is below the trending floor.
  */
-export function cardWeekChange(card: TcgCard, nowMs = Date.now()): CardWeekChange | null {
+export function cardWeekChange(card: TcgCard): CardWeekChange | null {
   const current = currentMarketUsd(card);
-  if (current < MIN_TRENDING_PRICE_USD) {
+  if (!card.weekMove || current < MIN_TRENDING_PRICE_USD) {
     return null;
   }
 
-  const baseline = weekBaselineUsd(card, current, nowMs);
+  const baseline = weekBaselineUsd(card, current);
   if (!(baseline > 0)) {
     return null;
   }
@@ -160,7 +133,7 @@ export function cardWeekChange(card: TcgCard, nowMs = Date.now()): CardWeekChang
     baseline,
     percent: noisy ? 0 : percent,
     dollar: noisy ? 0 : dollar,
-    versusAverage: card.weekMove?.basis === "cardmarket-7d-average",
+    versusAverage: card.weekMove.basis === "cardmarket-7d-average",
   };
 }
 

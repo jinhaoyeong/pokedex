@@ -124,6 +124,16 @@ export function readObservations(db: SnapshotDb, slug: string): PriceObservation
     .all(slug) as PriceObservation[];
 }
 
+/** PSA data the crawler already holds for a print, if it is still in date. */
+export function readStoredPsa(db: SnapshotDb, slug: string, nowMs: number): SnapshotPsa | null {
+  const row = db
+    .prepare("SELECT psa_json, psa_fetched_at FROM market_snapshots WHERE slug = ?")
+    .get(slug) as Pick<SnapshotRow, "psa_json" | "psa_fetched_at"> | undefined;
+  return row && isFreshTimestamp(row.psa_fetched_at, SNAPSHOT_PSA_MAX_AGE_MS, nowMs)
+    ? parseJson<SnapshotPsa>(row.psa_json)
+    : null;
+}
+
 export function recordObservation(db: SnapshotDb, slug: string, observation: PriceObservation) {
   db.prepare(
     `INSERT INTO market_price_observations (slug, observed_on, source, price_usd)

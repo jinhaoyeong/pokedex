@@ -68,7 +68,8 @@ export function mergeGradeRowsByPrecedence(
     const currentRank = gradeRowPrecedence(current);
     if (incomingRank > currentRank) {
       merged.set(price.grade, {
-        ...current,
+        // An estimate's range and warning must not stay on the real price replacing it.
+        ...(isEstimatedGradePrice(current) ? {} : current),
         ...price,
         populationCount: price.populationCount || current.populationCount || 0,
       });

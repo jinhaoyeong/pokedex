@@ -148,7 +148,7 @@ function shouldUseLivePopulation(
     return true;
   }
 
-  return live.grades.length > 0 || typeof live.totalCertified === "number" || !current.grades.length;
+  return liveHasSignal || !currentHasSignal;
 }
 
 function isPreviewPopulationSnapshot(snapshot: PsaPopulationSnapshot | null | undefined) {

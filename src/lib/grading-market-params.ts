@@ -114,6 +114,7 @@ export function buildGradingPopulationParams(card: TcgCard) {
   });
 
   const optional: Array<[string, string | number | undefined | null]> = [
+    ["slug", card.slug],
     ["englishName", card.englishName?.trim()],
     ["setEnglishName", card.setEnglishName],
     ["setCode", card.setCode],

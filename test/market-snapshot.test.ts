@@ -21,6 +21,7 @@ import {
 } from "../src/lib/market/market-crawler.server";
 import {
   applyMarketSnapshotToCard,
+  applySnapshotPsaToGradingMarket,
   getSnapshotTrendingResponse,
   overlaySnapshotPrices,
 } from "../src/lib/market/market-snapshot-overlay.server";
@@ -34,6 +35,7 @@ import { bestTcgdexUsd } from "../src/lib/price/providers/tcgdex";
 import { fetchPublicPageDirect, PublicPageBlockedError } from "../src/lib/public-page-fetch";
 import type { TcgdexCardResponse } from "../src/lib/pokemon-tcg/api-types";
 import { cardWeekChange } from "../src/lib/trending";
+import type { PsaPopulationSnapshot } from "../src/types/pokemon";
 
 const DAY_MS = 86_400_000;
 const NOW = Date.now();
@@ -282,6 +284,28 @@ test("a failed recrawl keeps the last good price and PSA data", async () => {
   assert.equal(stored?.psa?.population?.totalCertified, 900);
 });
 
+test("PSA counts at every grade are kept for a week and outlast a bare total", async () => {
+  let asked = 0;
+  const totalOnly: CrawlSources = {
+    ...sources(catalog(), psaHit),
+    fetchPsa: async () => {
+      asked += 1;
+      return {
+        ...psaHit,
+        population: { ...psaHit.population!, grades: [], totalCertified: 950 },
+      };
+    },
+  };
+  const total = () => readSnapshots(["sv8-238"]).get("sv8-238")?.psa?.population?.totalCertified;
+
+  await crawlCard(db, target(), sources(catalog(), psaHit), NOW - 8 * DAY_MS);
+  await crawlCard(db, target(), totalOnly, NOW - 2 * DAY_MS);
+  assert.equal(asked, 0);
+  await crawlCard(db, target(), totalOnly, NOW);
+  assert.equal(asked, 1);
+  assert.equal(total(), 900);
+});
+
 test("Dex landing ranks by stored momentum, not price", async () => {
   await crawlCard(
     db,
@@ -338,6 +362,58 @@ test("card detail reads stored PSA prices and population", async () => {
   });
   assert.equal(reverse.marketPriceUsd, 7);
   assert.equal(reverse.psaPopulation.status, "pending");
+});
+
+test("a live grading answer cannot replace stored PSA data with estimates", async () => {
+  await crawlCard(db, target(), sources(catalog(), psaHit), NOW);
+  const estimate = {
+    grade: "PSA 10",
+    value: 90,
+    populationCount: 0,
+    source: "PSA grade estimate",
+    evidenceType: "estimate" as const,
+    warning: "Display-only estimate.",
+    estimate: { lowUsd: 60, midpointUsd: 90, highUsd: 120 } as never,
+  };
+  const live = { gradedPrices: [estimate], psaPopulation: null };
+
+  const kept = applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: null });
+  assert.equal(kept.gradedPrices[0].value, 480);
+  assert.equal(kept.gradedPrices[0].estimate, undefined);
+  assert.equal(kept.gradedPrices[0].warning, undefined);
+  assert.equal((kept.psaPopulation as unknown as PsaPopulationSnapshot).totalCertified, 900);
+
+  // PSA counts only grow: 342 + 72 is an older reading of this print than 900,
+  // even though the page was fetched later and its total includes CGC.
+  const census = (psa10: number, psa9: number) =>
+    ({
+      ...psaHit.population,
+      grades: [
+        { grade: "PSA 10", count: psa10, service: "PSA" },
+        { grade: "PSA 9", count: psa9, service: "PSA" },
+        { grade: "CGC 10", count: 5000, service: "CGC" },
+      ],
+      totalCertified: psa10 + psa9 + 5000,
+      source: "other",
+      fetchedAt: iso(-1),
+    }) as PsaPopulationSnapshot;
+  const chosen = (psaPopulation: PsaPopulationSnapshot) =>
+    applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-238" }).psaPopulation.source;
+  assert.equal(chosen(census(342, 72)), psaHit.population.source);
+  assert.equal(chosen(census(800, 150)), "other");
+
+  // A bare total gives way to counts at each grade that are nearly as recent.
+  const bareTotal = { ...psaHit, population: { ...psaHit.population, grades: [] } };
+  await crawlCard(db, target({ cardId: "sv8-239" }), sources(catalog(), bareTotal), NOW);
+  const againstTotal = (psaPopulation: PsaPopulationSnapshot) =>
+    applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-239" }).psaPopulation.source;
+  assert.equal(againstTotal(census(700, 180)), "other");
+  assert.equal(againstTotal(census(342, 72)), psaHit.population.source);
+
+  assert.equal(
+    applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: "reverseHolofoil" }),
+    live,
+  );
 });
 
 test("search overlay keeps a price backed by sold comps", async () => {

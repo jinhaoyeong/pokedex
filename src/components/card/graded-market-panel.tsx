@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { ClientPrice } from "@/components/client-price";
+import { PokeInvestCredit } from "@/components/pokeinvest-credit";
+import { isPokeInvestSource } from "@/lib/market/pokeinvest-credit";
 import { SearchSelect } from "@/components/search/search-select";
 import { useManagedCardGradingMarket } from "@/components/card/card-grading-market-context";
 import { PriceChart } from "@/components/card/price-chart";
@@ -175,7 +177,7 @@ function shouldUseLivePopulation(
     return true;
   }
 
-  return live.grades.length > 0 || typeof live.totalCertified === "number" || !current.grades.length;
+  return hasPopulationSignal(live) || !hasPopulationSignal(current);
 }
 
 function isPreviewPopulationSnapshot(snapshot: PsaPopulationSnapshot | null) {
@@ -282,6 +284,10 @@ function populationEmptyStateCopy(
 
   if (filter === "cgc" && hasPsa && !hasCgc) {
     return "No CGC census was published for this print. Switch to All or PSA to see PSA counts.";
+  }
+
+  if (typeof snapshot.totalCertified === "number") {
+    return "Only the total is available for this print so far, not the count at each grade.";
   }
 
   if (failureCopy) {
@@ -1172,6 +1178,12 @@ export function GradedMarketPanel({
             )
           ) : null}
 
+          {displayCard.gradedPrices.some((price) => isPokeInvestSource(price.source)) ? (
+            <div className="mx-block">
+              <PokeInvestCredit className="mx-note" />
+            </div>
+          ) : null}
+
           {displayCard.evidenceSummary ? (
             <dl className="mx-evidence">
               <div>
@@ -1333,6 +1345,9 @@ export function GradedMarketPanel({
               <div className="mx-pop-source">
                 {populationHasSignal ? (
                   <p className="mx-note">Source: {populationSourceSummary.source}</p>
+                ) : null}
+                {isPokeInvestSource(displayCard.psaPopulation.source) ? (
+                  <PokeInvestCredit className="mx-note" />
                 ) : null}
                 {visibleSourceStatuses.length ? (
                   <div className="mx-chips">

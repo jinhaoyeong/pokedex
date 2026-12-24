@@ -23,6 +23,7 @@ import { parseCardFinishId } from "@/lib/card-finish";
 import { isGuideSecretRareCardId } from "@/lib/price/japanese-list-price";
 import { lookupPriceChartingSetGuidePrice } from "@/lib/market/pricecharting-set-guide.server";
 import { applySlabEstimatesToMarketSlice } from "@/lib/market/apply-slab-estimates.server";
+import { applySnapshotPsaToGradingMarket } from "@/lib/market/market-snapshot-overlay.server";
 import { applyCollectionPopulation } from "@/lib/market/collection-population.server";
 import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import type {
@@ -420,7 +421,7 @@ export async function GET(request: Request) {
       officialCardId,
     ]);
     const payload = await applySlabEstimatesToMarketSlice(
-      withCollection,
+      applySnapshotPsaToGradingMarket(withCollection, { slug: cardSlug, finish }),
       {
         slug: cardSlug ?? officialCardId ?? undefined,
         name: cardName,
@@ -688,7 +689,7 @@ export async function GET(request: Request) {
 
     const trustedRawUsd = Number(searchParams.get("trustedRawUsd") ?? "");
     payload = (await applySlabEstimatesToMarketSlice(
-      payload,
+      applySnapshotPsaToGradingMarket(payload, { slug: cardSlug, finish }),
       {
         slug: cardSlug ?? canonicalIdentity?.officialCardId ?? undefined,
         name: lookupCardName,

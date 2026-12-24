@@ -396,9 +396,9 @@ export interface TcgCard {
   portfolioDefaultQuantity: number;
   priceHistory: PricePoint[];
   /**
-   * Measured 7-day move from the market snapshot store. When set it replaces
-   * the move inferred from priceHistory; null means it was checked and no
-   * trustworthy move exists.
+   * The 7-day move, measured inside one marketplace. Null means it was checked
+   * and no trustworthy move exists. It is never inferred from priceHistory,
+   * which can mix marketplaces.
    */
   weekMove?: CardWeekMove | null;
   marketHistory?: MarketHistorySummary;
