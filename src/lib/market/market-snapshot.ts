@@ -40,7 +40,7 @@ const DAY_MS = 86_400_000;
 /** A raw price older than this is no longer "current" and is neither shown nor ranked. */
 export const SNAPSHOT_PRICE_MAX_AGE_MS = 7 * DAY_MS;
 /** Slab prices and population move slowly, so they stay useful for longer. */
-export const SNAPSHOT_PSA_MAX_AGE_MS = 30 * DAY_MS;
+export const SNAPSHOT_PSA_MAX_AGE_MS = 90 * DAY_MS;
 
 /** Beyond a 3x swing or disagreement the listing is thin or mismatched, not a mover. */
 const MAX_PLAUSIBLE_RATIO = 3;

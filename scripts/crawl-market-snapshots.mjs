@@ -22,7 +22,8 @@
  *   CRAWL_DELAY_MS     default 250  (minimum gap between requests to one host)
  *   CRAWL_LANG         default all  (en | ja | all)
  *   CRAWL_TTL_HOURS    default 20   (just under a day, so a daily run is never early)
- *   CRAWL_DETAIL_MAX   default 0    (cards to collect every grade and sales for; 0 = allowance)
+ *   CRAWL_DETAIL_MAX   default 0    (cards to collect every grade and sales for; 0 = allowance;
+ *                                  with a key: 30, because the site shares its 1,000 a month)
  *   POKEINVEST_API_KEY optional     (a monthly allowance in place of the daily one)
  */
 import fs from "node:fs";
@@ -74,7 +75,7 @@ async function main() {
   const concurrency = Math.floor(numberFromEnv("CRAWL_CONCURRENCY", 2, 1));
   const delayMs = numberFromEnv("CRAWL_DELAY_MS", 250);
   const ttlHours = numberFromEnv("CRAWL_TTL_HOURS", 20);
-  const detailMax = Math.floor(numberFromEnv("CRAWL_DETAIL_MAX", 0));
+  const detailMax = Math.floor(numberFromEnv("CRAWL_DETAIL_MAX", process.env.POKEINVEST_API_KEY ? 30 : 0));
   const language = process.env.CRAWL_LANG?.trim() || "all";
   if (!["en", "ja", "all"].includes(language)) {
     throw new Error(`CRAWL_LANG must be en, ja or all, got "${language}"`);

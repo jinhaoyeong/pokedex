@@ -38,6 +38,7 @@ import {
 } from "@/lib/market/pricecharting-provider";
 import {
   createPokeInvestLookup,
+  hasPokeInvestKey,
   readMarketplaceQuotes,
   readPokeInvestPsa,
   readPokeInvestSales,
@@ -62,6 +63,8 @@ const PRICECHARTING_MIN_INTERVAL_MS = 2_500;
 const HISTORY_POINTS = 60;
 /** Slab prices and counts move slowly and the source's allowance is small. */
 export const PSA_REFRESH_MS = 7 * 86_400_000;
+/** Every-grade prices, counts and sales. With a key each one is paid for out of a monthly allowance. */
+export const slabDetailRefreshMs = () => (hasPokeInvestKey() ? 30 : 7) * 86_400_000;
 
 export type PsaLookup = {
   status: PsaCrawlStatus;
@@ -93,20 +96,17 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** For a lookup a visitor waits on: no queue, and a slow answer is given up on early. */
-const LIVE_TCGDEX_TIMEOUT_MS = 3_000;
-
 async function fetchTcgdex<T>(
   pathname: string,
   minIntervalMs: number,
-  live = false,
+  directTimeoutMs?: number,
 ): Promise<T | null> {
-  const spacing = live ? { minIntervalMs: 0, bypassQueue: true } : { minIntervalMs, jitterMs: 50 };
+  const spacing = directTimeoutMs ? { minIntervalMs: 0, bypassQueue: true } : { minIntervalMs, jitterMs: 50 };
   return runGovernedHostRequest(TCGDEX_HOST, spacing, async () => {
     try {
       const response = await fetch(`${TCGDEX_API_BASE_URL}/${pathname}`, {
         headers: { "User-Agent": CRAWLER_USER_AGENT },
-        signal: AbortSignal.timeout(live ? LIVE_TCGDEX_TIMEOUT_MS : TCGDEX_TIMEOUT_MS),
+        signal: AbortSignal.timeout(directTimeoutMs ?? TCGDEX_TIMEOUT_MS),
       });
       if (response.status === 404) {
         recordHostSuccess(TCGDEX_HOST);
@@ -269,14 +269,15 @@ export function createSetPrintsReader(index: InstanceType<typeof Database>) {
 /** Finds catalog records, remembering each set's list. */
 export function createCatalogSource(
   minIntervalMs: number,
-  live = false,
+  /** Set to skip the crawler's queue, and give up on an answer that takes longer than this. */
+  directTimeoutMs?: number,
 ): CrawlSources["fetchCatalogCard"] {
   const setBriefs = new Map<string, Promise<TcgdexCardBrief[]>>();
   let englishSetIds: Promise<Set<string>> | null = null;
 
   const loadEnglishSetIds = () => {
     if (!englishSetIds) {
-      englishSetIds = fetchTcgdex<Array<{ id: string }>>("en/sets", minIntervalMs, live).then((sets) => {
+      englishSetIds = fetchTcgdex<Array<{ id: string }>>("en/sets", minIntervalMs, directTimeoutMs).then((sets) => {
         if (!sets?.length) {
           throw new Error("TCGdex returned no English set list");
         }
@@ -302,7 +303,7 @@ export function createCatalogSource(
         ? await fetchTcgdex<{ cards?: TcgdexCardBrief[] }>(
             `en/sets/${encodeURIComponent(id)}`,
             minIntervalMs,
-            live,
+            directTimeoutMs,
           )
         : null;
       return set?.cards ?? [];
@@ -322,7 +323,7 @@ export function createCatalogSource(
       ? await fetchTcgdex<TcgdexCardResponse>(
           `${target.language}/cards/${encodeURIComponent(id)}`,
           minIntervalMs,
-          live,
+          directTimeoutMs,
         )
       : null;
     return card && isSamePrint(target, card) ? card : null;
@@ -453,11 +454,11 @@ type SlabTarget = { slug: string; card: TcgCard };
 
 /**
  * Cards whose prices at every grade, counts at every grade or recent sales are
- * missing or a week old. The strongest movers and the most valuable cards take
+ * missing or due again. The strongest movers and the most valuable cards take
  * turns, because the daily allowance covers only a few dozen cards.
  */
 export function selectSlabTargets(db: SnapshotDb, nowMs = Date.now()): SlabTarget[] {
-  const cutoff = new Date(nowMs - PSA_REFRESH_MS).toISOString();
+  const cutoff = new Date(nowMs - slabDetailRefreshMs()).toISOString();
   const rows = db
     .prepare(
       `WITH ranked AS (
@@ -485,7 +486,8 @@ export async function crawlSlabDetail(
   nowMs = Date.now(),
 ): Promise<{ prices: boolean; census: boolean; sales: boolean } | null> {
   const stored = readStoredPsa(db, target.slug, nowMs);
-  const isDue = (collectedAt?: string) => !isFreshTimestamp(collectedAt, PSA_REFRESH_MS, nowMs);
+  const isDue = (collectedAt?: string) =>
+    !isFreshTimestamp(collectedAt, slabDetailRefreshMs(), nowMs);
   const due = {
     prices: isDue(stored?.pricesAt),
     census: isDue(stored?.censusAt),

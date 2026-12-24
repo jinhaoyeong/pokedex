@@ -14,9 +14,11 @@ import {
   createCatalogSource,
   psaFromPokeInvest,
   PSA_REFRESH_MS,
+  slabDetailRefreshMs,
   type CrawlSources,
 } from "@/lib/market/market-crawler.server";
 import {
+  noteKeyCalls,
   pauseLookups,
   remainingLookups,
   SEARCHES_KEPT,
@@ -45,6 +47,7 @@ import {
 import {
   createPokeInvestLookup,
   exactSearchQuery,
+  hasPokeInvestKey,
   matchPokeInvestCard,
   type PokeInvestSearchCard,
   type SetPrint,
@@ -70,14 +73,15 @@ const DETAIL_RETRY_MS = 20 * 3_600_000;
 /** How long a page may be held for a first lookup. It carries on in the background after that. */
 const WAIT_MS = 3_500;
 const POKEINVEST_TIMEOUT_MS = 3_000;
-const SAVE_TIMEOUT_MS = 8_000;
+const CATALOG_TIMEOUT_MS = 3_000;
+export const SAVE_TIMEOUT_MS = 8_000;
 const TILE_CONCURRENCY = 6;
 const REFRESH_CONCURRENCY = 3;
 /** A print the catalog does not know is not going to appear in the next hour. */
 const UNKNOWN_PRINT_MS = 60 * 60_000;
 const FAILED_LOOKUP_MS = 2 * 60_000;
 
-const catalogSource = createCatalogSource(0, true);
+const catalogSource = createCatalogSource(0, CATALOG_TIMEOUT_MS);
 const inFlight = new Map<string, Promise<StoredSnapshot | null>>();
 const skipUntil = new Map<string, number>();
 
@@ -110,7 +114,7 @@ function withinWait<T>(work: Promise<T>, waitMs: number): Promise<T | null> {
   });
 }
 
-function targetFromCard(card: TcgCard): CrawlTarget | null {
+export function targetFromCard(card: TcgCard): CrawlTarget | null {
   const cardId = card.slug.includes("--") ? card.slug.split("--")[1] : card.slug;
   if (
     (card.language !== "en" && card.language !== "ja") ||
@@ -134,7 +138,7 @@ function targetFromCard(card: TcgCard): CrawlTarget | null {
   };
 }
 
-async function targetsFromCatalog(slugs: string[]): Promise<Map<string, CrawlTarget>> {
+export async function targetsFromCatalog(slugs: string[]): Promise<Map<string, CrawlTarget>> {
   const targets = new Map<string, CrawlTarget>();
   const rows = slugs.length
     ? await withCacheDb((db) =>
@@ -199,11 +203,12 @@ async function setPrintsFor(target: CrawlTarget): Promise<SetPrint[]> {
   }));
 }
 
-function livePokeInvest(prints: SetPrint[], keepSearches = 0) {
+export function livePokeInvest(prints: SetPrint[], keepSearches = 0) {
   return createPokeInvestLookup(0, () => prints, {
     timeoutMs: POKEINVEST_TIMEOUT_MS,
     take: (kind) => takeLookup(kind, { keepSearches }),
     refused: (kind, retryAfterMs) => pauseLookups(kind, retryAfterMs),
+    counted: noteKeyCalls,
   });
 }
 
@@ -211,7 +216,7 @@ function livePokeInvest(prints: SetPrint[], keepSearches = 0) {
  * The crawler writes to a snapshot file. A server without one gets a copy in
  * memory holding just these cards, whose rows are then saved to Postgres.
  */
-function openLookupDb(stored: Iterable<StoredSnapshot>): SnapshotDb {
+export function openLookupDb(stored: Iterable<StoredSnapshot>): SnapshotDb {
   if (hasLocalSnapshots()) {
     return openMarketSnapshotDb();
   }
@@ -240,7 +245,7 @@ function openLookupDb(stored: Iterable<StoredSnapshot>): SnapshotDb {
   return db;
 }
 
-async function saveLookup(db: SnapshotDb) {
+export async function saveLookup(db: SnapshotDb) {
   if (!hasLocalSnapshots() && isDatabaseConfigured()) {
     await withCacheDb(() => saveSnapshotRows(db), { timeoutMs: SAVE_TIMEOUT_MS });
   }
@@ -253,7 +258,7 @@ type Due = { price: boolean; psa: boolean; detail: boolean };
  * the names list. Without it a lookup would find nothing and store that as the
  * answer, or drop an English name the row already has.
  */
-async function canMatch(language: CardLanguageCode | undefined) {
+export async function canMatch(language: CardLanguageCode | undefined) {
   return language !== "ja" || (await loadJapaneseNames());
 }
 
@@ -288,7 +293,7 @@ function staleParts(stored: StoredSnapshot, nowMs: number): Due {
     psa: Boolean(psa) && !isFreshTimestamp(psa?.fetchedAt, PSA_REFRESH_MS, nowMs),
     detail:
       Boolean(psa?.pricesAt) &&
-      !isFreshTimestamp(psa?.pricesAt, PSA_REFRESH_MS, nowMs) &&
+      !isFreshTimestamp(psa?.pricesAt, slabDetailRefreshMs(), nowMs) &&
       !isFreshTimestamp(psa?.detailTriedAt, DETAIL_RETRY_MS, nowMs),
   };
 }
@@ -320,13 +325,22 @@ async function runCardLookup(
     card && (missing.psa || stale.psa) && (card.language === "en" || englishName)
       ? exactSearchQuery({ ...card, englishName, setEnglishName })
       : null;
-  const guessed = guess ? pokeInvest.open(guess) : null;
+  // With a key, TCGplayer's number asks for the print itself. Its prices are not
+  // paid for again while they are recent: a search, which is free, renews the rest.
+  const hasKey = hasPokeInvestKey();
+  const isPaidFor = isFreshTimestamp(stored?.psa?.pricesAt, slabDetailRefreshMs(), nowMs);
+  const byNumber = hasKey && tcgplayerId && (missing.psa || stale.psa) && !isPaidFor;
+  const guessed = byNumber
+    ? pokeInvest.openProduct(tcgplayerId)
+    : guess && !hasKey
+      ? pokeInvest.open(guess)
+      : null;
   guessed?.catch(() => undefined);
   const openPrint = async (confirmed: TcgCard) => {
     const query = exactSearchQuery(confirmed);
     const early = guessed && (await guessed);
     const picked = early && (await pokeInvest.pickOpened(confirmed, early, tcgplayerId));
-    if (picked || !query || query === guess) {
+    if (picked || hasKey || !query || query === guess) {
       return picked;
     }
     const answer = await pokeInvest.open(query);
@@ -392,7 +406,9 @@ async function canLookUp(card: TcgCard, due: Due, nowMs: number) {
     return due.price;
   }
   const open = await remainingLookups(nowMs);
-  return (due.psa && open.search) || (due.detail && (open.search || open.answers || open.calls));
+  // With a key, only counted calls answer for detail. Without, any kind can.
+  const canDetail = hasPokeInvestKey() ? open.calls : open.search || open.answers || open.calls;
+  return (due.psa && (open.search || canDetail)) || (due.detail && canDetail);
 }
 
 /**
@@ -461,7 +477,7 @@ export async function joinCardLookup(slug: string | null | undefined, waitMs = W
 /** Raw prices only. Not an answer, so the card still counts as never checked. */
 const noSlabs: CrawlSources["fetchPsa"] = async () => ({ status: "error", error: "Not asked for" });
 
-async function eachLimited<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
+export async function eachLimited<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {

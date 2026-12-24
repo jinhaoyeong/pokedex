@@ -29,9 +29,10 @@ import type {
  * times a day. Prices at every grade, counts at every grade and recent sales
  * cost one call each. Its hosted tools (https://www.pokeinvest.io/mcp) answer
  * the same by card name, and count towards the same 300 as searches. Without a
- * key there are also 30 short price answers and 50 plain calls a day;
- * POKEINVEST_API_KEY replaces it all with a monthly allowance. No limit is ever
- * worked around: the first refusal ends that kind of request for the run.
+ * key there are also 30 short price answers and 50 plain calls a day. With
+ * POKEINVEST_API_KEY searches stay free, and everything else shares 1,000 calls
+ * a month: one per card and part, or one per 10 cards for a whole set. No limit
+ * is ever worked around: the first refusal ends that kind of request for the run.
  * Its terms allow storing and showing the numbers when the screen credits
  * PokeInvest, and forbid passing on the raw data, so never commit the database.
  */
@@ -48,6 +49,8 @@ const SALES_DAYS = 365;
 const MARKET_SALES_DAYS = 90;
 /** Cards of a set that must agree before its numbering is trusted without a name. */
 const MIN_NUMBERING_MATCHES = 3;
+
+export const hasPokeInvestKey = () => Boolean(process.env.POKEINVEST_API_KEY?.trim());
 
 /** What reading a card's detail needs to know about it. */
 export type PokeInvestMatch = Pick<PokeInvestSearchCard, "id" | "name" | "page_url" | "psa_10_usd" | "psa_population">;
@@ -95,6 +98,23 @@ export type PokeInvestPrices = {
   } | null;
 };
 
+/** One card of a set's answer. Its date is written differently from a single card's. */
+export type PokeInvestSetCard = {
+  pokeinvest_id: string;
+  tcgplayer_id?: string | null;
+  name: string;
+  sealed?: boolean;
+  ungraded?: SetPrice | null;
+  graded?: Array<SetPrice & { grader?: string; grade?: string }>;
+};
+
+type SetPrice = {
+  basis?: "median" | "last";
+  median_usd?: number | null;
+  sales?: number;
+  newest_sale_date?: string | null;
+};
+
 export type PokeInvestSales = {
   pokeinvest_id?: string;
   sales?: Array<{
@@ -113,6 +133,8 @@ export type PokeInvestSales = {
 
 export type PokeInvestPopulation = {
   pokeinvest_id?: string;
+  tcgplayer_id?: string | null;
+  name?: string;
   population?: Record<string, number | null>;
   psa_last_updated?: string | null;
 };
@@ -145,6 +167,8 @@ export type LivePokeInvest = {
   timeoutMs: number;
   take: (allowance: PokeInvestAllowance) => Promise<boolean>;
   refused: (allowance: PokeInvestAllowance, retryAfterMs: number | null) => Promise<void>;
+  /** The calls PokeInvest has counted for our key this month, sent with its answers. */
+  counted?: (used: number) => Promise<void>;
 };
 
 /** `search` covers searches and the hosted tools, which PokeInvest counts together. */
@@ -205,7 +229,7 @@ function variantFor(card: TcgCard) {
   }
 }
 
-function readCandidate(candidate: PokeInvestSearchCard) {
+function readCandidate(candidate: Pick<PokeInvestSearchCard, "name" | "number">) {
   const [, title, variant = ""] =
     candidate.name.replace(/\s*#\S+$/, "").match(/^(.*?)(?:\s*\[([^\]]+)\])?$/) ?? [];
   return {
@@ -515,6 +539,10 @@ async function request<T>(
         recordHostFailure(HOST, { threshold: 5, cooldownMs: 5 * 60_000 });
         throw error;
       });
+      const counted = Number(response.headers.get("x-calls-used"));
+      if (key && counted > 0) {
+        await live?.counted?.(counted);
+      }
       if (response.status === 404) {
         return null;
       }
@@ -574,6 +602,36 @@ export function matchOpenedCard(
   return sameVariant.length === 1 ? sameVariant[0] : null;
 }
 
+/** The print's own row in its set's answer, found by TCGplayer's product number. */
+export function pickSetCard(
+  card: TcgCard,
+  rows: PokeInvestSetCard[],
+  tcgplayerId: number,
+): PokeInvestSetCard | null {
+  const own = rows.filter(
+    (row) =>
+      !row.sealed &&
+      row.tcgplayer_id === String(tcgplayerId) &&
+      readCandidate({ name: row.name, number: null }).variant === variantFor(card),
+  );
+  return own.length === 1 ? own[0] : null;
+}
+
+/** A set's answer for one card, in the shape a single card's answer has. */
+export function pricesFromSetCard(row: PokeInvestSetCard): PokeInvestPrices {
+  const dated = <T extends SetPrice>({ newest_sale_date: date, ...price }: T) => ({
+    ...price,
+    newest_sale: { date: date ?? null },
+  });
+  return {
+    pokeinvest_id: row.pokeinvest_id,
+    name: row.name,
+    tcgplayer_id: row.tcgplayer_id,
+    ungraded: row.ungraded ? dated(row.ungraded) : null,
+    graded: (row.graded ?? []).map(dated),
+  };
+}
+
 const SALES = { days: SALES_DAYS, limit: SALES_READ };
 
 function setSearchQuery(card: TcgCard) {
@@ -596,7 +654,7 @@ export function createPokeInvestLookup(
   printsInSet: (card: TcgCard) => SetPrint[] = () => [],
   live?: LivePokeInvest,
 ) {
-  const hasKey = Boolean(process.env.POKEINVEST_API_KEY?.trim());
+  const hasKey = hasPokeInvestKey();
   const spent: Record<PokeInvestAllowance, boolean> = {
     search: false,
     answers: false,
@@ -691,6 +749,27 @@ export function createPokeInvestLookup(
         throw new Error("PokeInvest is refusing or failing requests");
       }
       return ask<PokeInvestPrices>("search", { tool: TOOLS.prices, arguments: { card: name } });
+    },
+
+    /** The same by TCGplayer's product number, which only a key can ask for. */
+    openProduct(tcgplayerId: number): Promise<PokeInvestPrices | null> {
+      return ask<PokeInvestPrices>("calls", `prices/${tcgplayerId}`);
+    },
+
+    /** PSA's count at every grade, asked for the same way. */
+    openCounts(tcgplayerId: number): Promise<PokeInvestPopulation | null> {
+      return ask<PokeInvestPopulation>("calls", `population/${tcgplayerId}`);
+    },
+
+    /** Every PokeInvest set we could buy whole, with how many cards it lists. Not counted. */
+    async listSets() {
+      return (await request<Record<string, { count: number }>>("card-sets", minIntervalMs, live)) ?? {};
+    },
+
+    /** Every grade of every card in a set, for one call per 10 cards, claimed beforehand. */
+    async openSet(set: string): Promise<PokeInvestSetCard[]> {
+      const path = `set-prices/${encodeURIComponent(set)}`;
+      return (await request<{ cards?: PokeInvestSetCard[] }>(path, minIntervalMs, live))?.cards ?? [];
     },
 
     /** The opened answer if it is this exact print, or the print's own answer when it is listed beside it. */

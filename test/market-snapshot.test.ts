@@ -358,6 +358,10 @@ function fakePokeInvest(calls: number): PokeInvestLookup & { found: string[] } {
     found,
     searchCards: async () => [],
     open: async () => null,
+    openProduct: async () => null,
+    openCounts: async () => null,
+    listSets: async () => ({}),
+    openSet: async () => [],
     pickOpened: async () => null,
     find: async (card) => {
       found.push(card.slug);
