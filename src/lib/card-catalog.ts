@@ -7,6 +7,7 @@ import {
   resolveCardForCatalog,
 } from "@/lib/card-learning.server";
 import { lookupBundledCardBySlug } from "@/lib/bundled-cards";
+import { loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
 import {
   hydrateCardsFromPriceChartingSetGuides,
   resolveGuideSecretRareCardBySlug,
@@ -250,11 +251,16 @@ export const getCardCatalogCached = cache(
     includePublicPriceFallback: boolean,
     options: { enrichGrading?: boolean; hydrateTimeoutMs?: number } = {},
   ): Promise<CardCatalogLookup> => {
-    const result = await withSearchBudget(
+    let result: CardCatalogLookup = await withSearchBudget(
       resolveCardCatalogLookup(slug, includePublicPriceFallback, options),
       4_500,
       { card: null, lookupFailed: true },
     );
+    if (result.lookupFailed && !result.identityRetryable) {
+      // The card itself was confirmed when its prices were stored, so an outage need not hide it.
+      const card = (await loadSnapshots([slug]).catch(() => null))?.get(slug)?.card;
+      result = card ? { card, lookupFailed: false, source: "cache" } : result;
+    }
     if (!result.card) {
       return result;
     }

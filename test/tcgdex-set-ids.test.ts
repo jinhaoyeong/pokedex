@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildTcgdexSetIdCandidateFromEnglishSetId } from "../src/lib/pokemon-tcg/text-and-collector-utils";
-import { buildLocalizedSetIdCandidates, preferTcgdexCardLookupId } from "../src/lib/pokemon-tcg/tcgdex-normalizers";
+import {
+  buildEnglishCardIdCandidates,
+  buildLocalizedSetIdCandidates,
+  preferTcgdexCardLookupId,
+} from "../src/lib/pokemon-tcg/tcgdex-normalizers";
 import { buildJapaneseOfficialBrowseCodeVariants } from "../src/lib/japanese-set-filter";
 
 test("English Mega Evolution ids pad to TCGdex zero-padded set ids", () => {
@@ -35,4 +39,12 @@ test("Japanese subset codes also try the parent expansion on pokemon-card.com", 
   const variants = buildJapaneseOfficialBrowseCodeVariants("XY11a");
   assert.ok(variants.includes("XY11A") || variants.includes("XY11a"));
   assert.ok(variants.includes("XY11"), variants.join(", "));
+});
+
+test("sets TCGdex files under another name are still found there", () => {
+  assert.equal(preferTcgdexCardLookupId("base6-16"), "lc-16");
+  assert.ok(buildEnglishCardIdCandidates("base6-16").includes("lc-16"));
+  assert.equal(preferTcgdexCardLookupId("base5-4"), "base5-4");
+  assert.equal(preferTcgdexCardLookupId("sm3pt5-1"), "sm3.5-1");
+  assert.equal(preferTcgdexCardLookupId("swsh4pt5-7"), "swsh4.5-7");
 });

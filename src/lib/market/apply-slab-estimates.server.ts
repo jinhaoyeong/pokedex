@@ -14,7 +14,7 @@ import { lookupEbayActiveListings } from "@/lib/market/ebay-active-listings.serv
 import { recordEstimateDiagnostics } from "@/lib/market/estimate-diagnostics.server";
 import { estimatedGradeValuesEnabled } from "@/lib/market/estimated-grade-values";
 import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
-import { mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
+import { isEstimatedGradePrice, mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
 import {
   applyModelOnlySlabEstimatesToCard,
   slabEstimateRows,
@@ -235,8 +235,8 @@ export async function applySlabEstimatesToMarketSlice<T extends SlabEstimateMark
     void persistDiagnostics(ctx, result);
   });
 
-  const estimated = slabEstimateRows(result);
-  const gradedPrices = mergeGradeRowsByPrecedence(slice.gradedPrices ?? [], estimated);
+  const gradedPrices = mergeGradeRowsByPrecedence(slice.gradedPrices ?? [], slabEstimateRows(result));
+  const estimated = gradedPrices.filter(isEstimatedGradePrice);
   const marketEvidence: MarketEvidence[] = [
     ...(slice.marketEvidence ?? []).filter((item) => item.evidenceType !== "estimate"),
     ...estimated.map((price) => ({

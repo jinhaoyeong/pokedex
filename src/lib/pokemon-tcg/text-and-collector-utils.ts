@@ -888,6 +888,10 @@ export function buildTcgdexSetIdCandidate(setId: string) {
   return buildTcgdexSetIdCandidateFromEnglishSetId(normalized) ?? normalized;
 }
 
+/** TCGdex writes `sv08` and `me05`, but `base5`, `swsh7` and `sm3.5`. */
+const padSetNumber = (prefix: string, number: string) =>
+  prefix === "sv" || prefix === "me" ? number.padStart(2, "0") : number;
+
 export function buildTcgdexSetIdCandidateFromEnglishSetId(setFilter: string) {
   const trimmed = setFilter.trim();
   const normalized = trimmed.toLowerCase();
@@ -895,10 +899,10 @@ export function buildTcgdexSetIdCandidateFromEnglishSetId(setFilter: string) {
 
   if (pt5Match) {
     const [, prefix, number] = pt5Match;
-    return `${prefix}${number.padStart(2, "0")}.5`;
+    return `${prefix}${padSetNumber(prefix, number)}.5`;
   }
 
-  // Pokemon TCG API uses compact ids (me5, sv8). TCGdex zero-pads (me05, sv08).
+  // Pokemon TCG API uses compact ids (me5, sv8). TCGdex zero-pads some (me05, sv08).
   // Only rewrite already-lowercase English ids so JP codes like M5 stay intact.
   if (trimmed === normalized) {
     const paddedMatch = normalized.match(/^([a-z]+)(\d+)$/);
@@ -907,7 +911,7 @@ export function buildTcgdexSetIdCandidateFromEnglishSetId(setFilter: string) {
       const [, prefix, number] = paddedMatch;
 
       if (number.length === 1) {
-        return `${prefix}${number.padStart(2, "0")}`;
+        return `${prefix}${padSetNumber(prefix, number)}`;
       }
     }
   }

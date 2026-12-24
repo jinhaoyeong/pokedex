@@ -120,3 +120,14 @@ test("missing population renders official search links and a copyable exact-prin
   assert.equal(query.includes("Estimated pop"), false);
   assert.equal(query.includes("totalCertified"), false);
 });
+
+test("an estimate that contradicts a real price at another grade is not shown", () => {
+  const grades = (rows: GradedPrice[]) =>
+    mergeGradeRowsByPrecedence(rows, [estimate9, estimate10]).map((row) => row.grade);
+  const sold = (grade: string, value: number) => price(grade, value, { evidenceType: "sold_comp", saleCount: 3 });
+
+  assert.deepEqual(grades([sold("PSA 9", 430)]), ["PSA 9"]);
+  assert.deepEqual(grades([sold("PSA 8", 100)]), ["PSA 8", "PSA 10"]);
+  assert.deepEqual(grades([sold("PSA 10", 60)]), ["PSA 10"]);
+  assert.deepEqual(grades([sold("PSA 8", 50), sold("CGC 9", 900)]), ["PSA 8", "CGC 9", "PSA 9", "PSA 10"]);
+});

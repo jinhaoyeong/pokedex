@@ -42,6 +42,27 @@ export function gradeRowPrecedence(price: GradedPrice) {
   return GRADE_RANK.guide_snapshot;
 }
 
+const psaGradeNumber = (price: GradedPrice) =>
+  Number(/^PSA (\d+(?:\.\d+)?)$/.exec(price.grade)?.[1] ?? NaN);
+
+/** An estimated PSA 10 below a real PSA 9 is plainly wrong, so real prices at other grades rule it out. */
+function withoutContradictedEstimates(prices: GradedPrice[]) {
+  const real = prices.filter((price) => price.value > 0 && !isEstimatedGradePrice(price));
+  return prices.filter((price) => {
+    if (!isEstimatedGradePrice(price)) {
+      return true;
+    }
+    const grade = psaGradeNumber(price);
+    return !real.some((other) => {
+      const otherGrade = psaGradeNumber(other);
+      return (
+        (otherGrade < grade && other.value >= price.value) ||
+        (otherGrade > grade && other.value <= price.value)
+      );
+    });
+  });
+}
+
 /**
  * Merge grade rows. Validated sold / binder observation beats curated guide,
  * which beats a model estimate. An incoming observation replaces only its
@@ -90,7 +111,7 @@ export function mergeGradeRowsByPrecedence(
     });
   }
 
-  return [...merged.values()];
+  return withoutContradictedEstimates([...merged.values()]);
 }
 
 export function withoutEstimatedGradePrices(prices: GradedPrice[] | undefined) {

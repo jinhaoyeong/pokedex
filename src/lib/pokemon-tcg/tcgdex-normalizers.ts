@@ -1,4 +1,5 @@
 import { resolveLocalizedSetEnglishName } from "@/lib/localized-set-market";
+import { irregularTcgdexSetId } from "@/lib/market/tcgdex-set-ids";
 import type {
   TcgdexCardBrief,
   TcgdexCardResponse,
@@ -154,7 +155,7 @@ export function buildEnglishCardIdCandidates(id: string) {
 
   const setPart = id.slice(0, separator);
   const cardPart = id.slice(separator + 1);
-  const tcgdxSetPart = buildTcgdexSetIdCandidate(setPart);
+  const tcgdxSetPart = irregularTcgdexSetId(setPart) ?? buildTcgdexSetIdCandidate(setPart);
 
   candidates.add(`${tcgdxSetPart}-${cardPart}`);
   candidates.add(`${tcgdxSetPart}-${tcgdexCardNumber(tcgdxSetPart, cardPart)}`);
@@ -184,7 +185,7 @@ export function preferTcgdexCardLookupId(id: string) {
   const setPart = id.slice(0, separator);
   const cardPart = id.slice(separator + 1);
 
-  const tcgdexSetPart = buildTcgdexSetIdCandidate(setPart);
+  const tcgdexSetPart = irregularTcgdexSetId(setPart) ?? buildTcgdexSetIdCandidate(setPart);
   return `${tcgdexSetPart}-${tcgdexCardNumber(tcgdexSetPart, cardPart)}`;
 }
 

@@ -26,6 +26,9 @@ const TCGDEX_SET_IDS: Record<string, string> = {
   zsv10pt5: "sv10.5b",
 };
 
+export const irregularTcgdexSetId = (setId: string): string | undefined =>
+  TCGDEX_SET_IDS[setId.trim().toLowerCase()];
+
 /**
  * TCGdex pads some set ids (`sv08`), dots others (`swsh4.5sv`) and leaves the
  * rest alone (`base1`), so every guess is checked against its real set list.
@@ -33,7 +36,7 @@ const TCGDEX_SET_IDS: Record<string, string> = {
 export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>): string | null {
   const id = setId.trim().toLowerCase();
   const candidates = [
-    TCGDEX_SET_IDS[id],
+    irregularTcgdexSetId(id),
     id,
     buildTcgdexSetIdCandidate(id),
     id.replace(/pt5/, ".5"),
