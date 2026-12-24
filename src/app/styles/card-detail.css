@@ -587,7 +587,6 @@ a.cd-fact-value:hover {
   }
 }
 
-
 /* =============================================================
    MARKET INTELLIGENCE — three instruments, one document
    -------------------------------------------------------------
@@ -1010,47 +1009,6 @@ a.cd-fact-value:hover {
   padding: 0.9rem var(--pad);
 }
 
-.mx-comp-list {
-  max-height: 21rem;
-  margin: 0 0 -1px;
-  overflow-y: auto;
-  border-top: 1px solid var(--rule);
-  padding: 0;
-  list-style: none;
-}
-
-.mx-comp {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 0 0.9rem;
-  border-bottom: 1px solid var(--rule);
-  padding: 0.7rem var(--pad) 0.75rem;
-}
-
-.mx-comp-title {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 0.82rem;
-  font-weight: 550;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mx-comp-meta {
-  grid-column: 1;
-  margin: 0.22rem 0 0;
-  color: var(--sheet-faint);
-  font-family: var(--font-data);
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  line-height: 1.3;
-}
-
 .mx-comp-value {
   grid-row: 1;
   grid-column: 2;
@@ -1186,6 +1144,251 @@ a.cd-fact-value:hover {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   white-space: nowrap;
+}
+
+/* ---------- Market overview ---------- */
+
+/* Lowest price, copies at each grade, recent transactions: one sheet read
+   top to bottom, with the grade tiles as its only control. */
+.mo {
+  margin-bottom: 1.25rem;
+}
+
+.mo-lead {
+  display: grid;
+  gap: 1rem;
+  padding: 1.2rem var(--pad) 1.25rem;
+}
+
+@media (min-width: 560px) {
+  .mo-lead {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+}
+
+.mo-figure {
+  margin-top: 0.65rem;
+}
+
+.mo-figure.mx-figure {
+  font-size: clamp(1.9rem, 4.2vw, 2.6rem);
+}
+
+.mo-lead-note {
+  margin-top: 0.55rem;
+}
+
+.mo-buy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  border-radius: 10px;
+  background: var(--text);
+  padding: 0 1.4rem;
+  color: #0b0c0f;
+  font-size: 0.86rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: opacity 150ms ease;
+}
+
+.mo-buy:hover {
+  opacity: 0.88;
+}
+
+.mo-buy:focus-visible,
+.mo-tile:focus-visible,
+.mo-all:focus-visible,
+.mo-sale-type:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.mo-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.1rem 1.5rem;
+  border-top: 1px solid var(--rule);
+  padding: 1.1rem var(--pad) 1.25rem;
+}
+
+.mo-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mo-total {
+  color: var(--text);
+}
+
+.mo-group-note {
+  margin-top: 0.5rem;
+}
+
+.mo-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+
+.mo-tile {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.28rem;
+  min-width: 4.4rem;
+  min-height: 4.4rem;
+  border: 1px solid var(--rule-strong);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 0.55rem 0.7rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  transition: background-color 150ms ease;
+}
+
+/* On a phone the prices vary too much in width to wrap tidily. */
+@media (max-width: 559px) {
+  .mo-group {
+    width: 100%;
+  }
+
+  .mo-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mo-tile {
+    min-width: 0;
+    padding-inline: 0.25rem;
+  }
+}
+
+.mo-tile:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mo-tile[aria-pressed="true"] {
+  border-color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.mo-tile-grade {
+  color: var(--sheet-dim);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.mo-tile-count {
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.mo-tile-price {
+  color: var(--sheet-dim);
+  font-size: 0.68rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.mo-sales {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mo-sale {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 1rem;
+  border-top: 1px solid var(--rule);
+  padding: 0.8rem var(--pad);
+}
+
+@media (max-width: 479px) {
+  .mo-sale {
+    grid-template-columns: 4.6rem minmax(0, 1fr) auto;
+    gap: 0 0.7rem;
+  }
+}
+
+.mo-sale-source {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.mo-sale-type {
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 550;
+}
+
+a.mo-sale-type {
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+}
+
+a.mo-sale-type:hover {
+  text-decoration-color: currentColor;
+}
+
+.mo-sale-meta {
+  margin: 0.2rem 0 0;
+  color: var(--sheet-dim);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.mo-sale-value {
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mo-sale-flag {
+  max-width: 9rem;
+  margin: 0.2rem 0 0;
+  color: var(--sheet-dim);
+  font-size: 0.7rem;
+  font-weight: 450;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.mo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  border-top: 1px solid var(--rule);
+  padding: 0.85rem var(--pad);
+}
+
+.mo-foot:empty {
+  display: none;
+}
+
+.mo-all {
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.mo-all:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ---------- Stated absences ---------- */

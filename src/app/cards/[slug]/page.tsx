@@ -41,7 +41,7 @@ async function CardDetailServer({ slug }: { slug: string }) {
     const lookup = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 1_500 });
     initialCard = lookup.card
       ? applyImmediateSlabEstimatesToCard(
-          applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(lookup.card)),
+          await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(lookup.card)),
         )
       : null;
     lookupFailed = lookup.lookupFailed;

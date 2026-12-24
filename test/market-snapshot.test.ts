@@ -16,7 +16,9 @@ import {
   crawlCard,
   resolveTcgdexSetId,
   runMarketCrawl,
+  runSlabDetailCrawl,
   selectCrawlTargets,
+  selectSlabTargets,
   type CrawlSources,
 } from "../src/lib/market/market-crawler.server";
 import {
@@ -28,14 +30,16 @@ import {
 import {
   openMarketSnapshotDb,
   readSnapshots,
+  readStoredPsa,
   recordObservation,
   type SnapshotDb,
 } from "../src/lib/market/market-snapshot-store.server";
+import type { PokeInvestLookup } from "../src/lib/market/pokeinvest-provider";
 import { bestTcgdexUsd } from "../src/lib/price/providers/tcgdex";
 import { fetchPublicPageDirect, PublicPageBlockedError } from "../src/lib/public-page-fetch";
 import type { TcgdexCardResponse } from "../src/lib/pokemon-tcg/api-types";
 import { cardWeekChange } from "../src/lib/trending";
-import type { PsaPopulationSnapshot } from "../src/types/pokemon";
+import type { GradedPrice, PsaPopulationSnapshot, SaleRecord } from "../src/types/pokemon";
 
 const DAY_MS = 86_400_000;
 const NOW = Date.now();
@@ -197,14 +201,14 @@ test("a tile linked by its TCGdex id still finds the stored row", async () => {
 test("an unpriced tile with a placeholder finish takes the stored price, other finishes do not", async () => {
   await crawlCard(db, target(), sources(catalog({ usd: 120 })), NOW);
   const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
-  const tile = (finish: "normal" | "reverseHolofoil", marketPriceUsd: number) =>
-    overlaySnapshotPrices([
+  const tile = async (finish: "normal" | "reverseHolofoil", marketPriceUsd: number) =>
+    (await overlaySnapshotPrices([
       { card: { ...bare, slug: "sv08-238", finish, marketPriceUsd }, score: 0, matchReason: "" },
-    ])[0].card;
-  assert.equal(tile("normal", 0).marketPriceUsd, 120);
-  assert.equal(tile("normal", 0).finish, "holofoil");
-  assert.equal(tile("normal", 4).marketPriceUsd, 4);
-  assert.equal(tile("reverseHolofoil", 0).marketPriceUsd, 0);
+    ]))[0].card;
+  assert.equal((await tile("normal", 0)).marketPriceUsd, 120);
+  assert.equal((await tile("normal", 0)).finish, "holofoil");
+  assert.equal((await tile("normal", 4)).marketPriceUsd, 4);
+  assert.equal((await tile("reverseHolofoil", 0)).marketPriceUsd, 0);
 });
 
 test("one odd sale cannot inflate the week move past the trend", () => {
@@ -252,7 +256,7 @@ test("an unmatched print stays pending and stores no price", async () => {
   const outcome = await crawlCard(db, target(), sources(null), NOW);
   assert.equal(outcome.status, "pending");
   assert.equal(readSnapshots(["sv8-238"]).size, 0);
-  assert.equal(getSnapshotTrendingResponse("all"), null);
+  assert.equal(await getSnapshotTrendingResponse("all"), null);
 });
 
 test("a blocked PSA source is recorded and does not cost the raw price", async () => {
@@ -306,6 +310,77 @@ test("PSA counts at every grade are kept for a week and outlast a bare total", a
   assert.equal(total(), 900);
 });
 
+/** A lookup that answers from memory and stops when its call allowance runs out. */
+function fakePokeInvest(calls: number): PokeInvestLookup & { found: string[] } {
+  const found: string[] = [];
+  const take = <T>(answer: T) => (calls > 0 ? ((calls -= 1), answer) : null);
+  return {
+    found,
+    find: async (card) => {
+      found.push(card.slug);
+      return { id: "pi_1", name: "Pikachu ex #238", number: "238", set: "Surging Sparks", type: "card" };
+    },
+    collect: async (_match, due) => ({
+      census: due.census ? take({ population: { psa_10: 760, psa_9: 240, total: 1000 } }) : null,
+      sales: due.sales
+        ? take({ sales: [{ date: "2026-12-01", price_usd: 495, platform: "eBay", sale_type: "best_offer", grader: "PSA", grade: "10" }] })
+        : null,
+      prices: due.prices
+        ? take({ graded: [{ grader: "PSA", grade: "10", median_usd: 500 }, { grader: "PSA", grade: "9", median_usd: 150 }] })
+        : null,
+    }),
+    canCollect: () => calls > 0,
+  };
+}
+
+test("slab detail is collected once a week and shown with recent sales", async () => {
+  const summary = { ...psaHit, population: { ...psaHit.population, grades: [], totalCertified: 990 } };
+  const now = Date.now();
+  await crawlCard(db, target(), sources(catalog({ updated: iso(0) }), summary), now);
+  const lookup = fakePokeInvest(3);
+  assert.deepEqual(await runSlabDetailCrawl(db, lookup, { max: 0 }), {
+    cards: 1,
+    prices: 1,
+    census: 1,
+    sales: 1,
+    stoppedBy: null,
+  });
+  assert.equal(selectSlabTargets(db).length, 0);
+  assert.equal(selectSlabTargets(db, now + 8 * DAY_MS).length, 1);
+
+  const market = await applySnapshotPsaToGradingMarket(
+    { gradedPrices: [], psaPopulation: null, recentSales: [] },
+    { slug: "sv8-238" },
+  );
+  const prices = market.gradedPrices as unknown as GradedPrice[];
+  assert.deepEqual(
+    prices.map(({ grade, value, populationCount }) => [grade, value, populationCount]),
+    [["PSA 10", 500, 760], ["PSA 9", 150, 240]],
+  );
+  assert.deepEqual(
+    (market.recentSales as unknown as SaleRecord[]).map((sale) => [sale.condition, sale.price, sale.saleType]),
+    [["PSA 10", 495, "best_offer"]],
+  );
+
+  // A later summary keeps the detail that is still in date.
+  await crawlCard(db, target(), sources(catalog({ updated: iso(0) }), summary), now + 8 * DAY_MS);
+  const kept = readStoredPsa(db, "sv8-238", now + 8 * DAY_MS);
+  assert.equal(kept?.gradedPrices.length, 2);
+  assert.equal(kept?.population?.grades.length, 2);
+  assert.equal(kept?.recentSales?.length, 1);
+});
+
+test("a spent allowance stops the detail pass and leaves the missing parts due", async () => {
+  await crawlCard(db, target(), sources(catalog(), psaHit), Date.now());
+  await crawlCard(db, target({ cardId: "sv8-239" }), sources(catalog(), psaHit), Date.now());
+  const lookup = fakePokeInvest(1);
+  const totals = await runSlabDetailCrawl(db, lookup, { max: 0 });
+  assert.deepEqual([totals.census, totals.sales, totals.prices], [1, 0, 0]);
+  assert.equal(lookup.found.length, 1);
+  assert.match(totals.stoppedBy ?? "", /allowance/);
+  assert.equal(selectSlabTargets(db).length, 2);
+});
+
 test("Dex landing ranks by stored momentum, not price", async () => {
   await crawlCard(
     db,
@@ -326,7 +401,7 @@ test("Dex landing ranks by stored momentum, not price", async () => {
     NOW,
   );
 
-  const landing = getSnapshotTrendingResponse("all");
+  const landing = await getSnapshotTrendingResponse("all");
   assert.deepEqual(
     landing?.results.map((result) => result.card.name),
     ["Big Riser", "Small Riser"],
@@ -335,19 +410,19 @@ test("Dex landing ranks by stored momentum, not price", async () => {
   assert.equal(change?.current, 40);
   assert.ok(Math.abs(change!.percent - 1 / 3) < 1e-9);
   assert.equal(change?.versusAverage, true);
-  assert.equal(getSnapshotTrendingResponse("ja"), null);
+  assert.equal(await getSnapshotTrendingResponse("ja"), null);
 });
 
 test("snapshots age out of the landing instead of showing an old week", async () => {
   await crawlCard(db, target(), sources(catalog({ updated: iso(20) })), NOW - 19 * DAY_MS);
-  assert.equal(getSnapshotTrendingResponse("all"), null);
+  assert.equal(await getSnapshotTrendingResponse("all"), null);
 });
 
 test("card detail reads stored PSA prices and population", async () => {
   await crawlCard(db, target(), sources(catalog(), psaHit), NOW);
   const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
 
-  const card = applyMarketSnapshotToCard(bare);
+  const card = await applyMarketSnapshotToCard(bare);
   const psa10 = card.gradedPrices.find((price) => price.grade === "PSA 10");
   assert.equal(psa10?.value, 480);
   assert.equal(psa10?.populationCount, 700);
@@ -355,7 +430,7 @@ test("card detail reads stored PSA prices and population", async () => {
   assert.equal(card.psaPopulation.totalCertified, 900);
   assert.equal(card.marketPriceUsd, 120);
 
-  const reverse = applyMarketSnapshotToCard({
+  const reverse = await applyMarketSnapshotToCard({
     ...bare,
     finish: "reverseHolofoil",
     marketPriceUsd: 7,
@@ -377,7 +452,7 @@ test("a live grading answer cannot replace stored PSA data with estimates", asyn
   };
   const live = { gradedPrices: [estimate], psaPopulation: null };
 
-  const kept = applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: null });
+  const kept = await applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: null });
   assert.equal(kept.gradedPrices[0].value, 480);
   assert.equal(kept.gradedPrices[0].estimate, undefined);
   assert.equal(kept.gradedPrices[0].warning, undefined);
@@ -397,21 +472,25 @@ test("a live grading answer cannot replace stored PSA data with estimates", asyn
       source: "other",
       fetchedAt: iso(-1),
     }) as PsaPopulationSnapshot;
-  const chosen = (psaPopulation: PsaPopulationSnapshot) =>
-    applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-238" }).psaPopulation.source;
-  assert.equal(chosen(census(342, 72)), psaHit.population.source);
-  assert.equal(chosen(census(800, 150)), "other");
+  const chosen = async (psaPopulation: PsaPopulationSnapshot) =>
+    (await applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-238" })).psaPopulation.source;
+  assert.equal(await chosen(census(342, 72)), psaHit.population.source);
+  assert.equal(await chosen(census(800, 150)), "other");
 
-  // A bare total gives way to counts at each grade that are nearly as recent.
+  // A later bare total joins older counts at each grade instead of replacing them.
   const bareTotal = { ...psaHit, population: { ...psaHit.population, grades: [] } };
   await crawlCard(db, target({ cardId: "sv8-239" }), sources(catalog(), bareTotal), NOW);
-  const againstTotal = (psaPopulation: PsaPopulationSnapshot) =>
-    applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-239" }).psaPopulation.source;
-  assert.equal(againstTotal(census(700, 180)), "other");
-  assert.equal(againstTotal(census(342, 72)), psaHit.population.source);
+  const againstTotal = async (psaPopulation: PsaPopulationSnapshot) =>
+    (await applySnapshotPsaToGradingMarket({ psaPopulation }, { slug: "sv8-239" })).psaPopulation;
+  const joined = await againstTotal(census(342, 72));
+  assert.deepEqual([joined.source, joined.grades.length, joined.latestPsaTotal], ["other", 3, 900]);
+  assert.equal((await againstTotal(census(800, 150))).latestPsaTotal, undefined);
+  // The English release's counts are not this print's, however large they are.
+  const standIn = { ...census(9000, 9000), attribution: "english_parallel_psa" } as PsaPopulationSnapshot;
+  assert.equal((await againstTotal(standIn)).source, psaHit.population.source);
 
   assert.equal(
-    applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: "reverseHolofoil" }),
+    await applySnapshotPsaToGradingMarket(live, { slug: "sv8-238", finish: "reverseHolofoil" }),
     live,
   );
 });
@@ -441,7 +520,7 @@ test("search overlay keeps a price backed by sold comps", async () => {
       ],
     },
   };
-  const [plain, sold] = overlaySnapshotPrices(
+  const [plain, sold] = await overlaySnapshotPrices(
     [bare, comps].map((card) => ({ card, score: 0, matchReason: "" })),
   );
   assert.equal(plain?.card.marketPriceUsd, 120);
@@ -487,6 +566,8 @@ test("crawl order puts recent chase cards first and skips cards tried within the
     fetchPsa: async () => ({ status: "no_match" }),
   };
   await crawlCard(db, at("new-common"), failing, NOW);
+  const refused = sources(catalog(), { status: "blocked", error: "HTTP 403" });
+  await crawlCard(db, at("old-common"), refused, NOW);
 
   assert.deepEqual(
     selectCrawlTargets(index, db, { ...options, language: "en" }).map((item) => item.slug),

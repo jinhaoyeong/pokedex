@@ -17,11 +17,13 @@ import { EUR_TO_USD } from "@/lib/price/providers/shared";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
 import type {
   CardFinishId,
+  ActiveListing,
   CardLanguageCode,
   CardWeekMove,
   GradedPrice,
   PricePoint,
   PsaPopulationSnapshot,
+  SaleRecord,
   TcgCard,
 } from "@/types/pokemon";
 
@@ -333,10 +335,56 @@ export type SnapshotMarket = {
 };
 
 export type SnapshotPsa = {
+  /** Prices at every grade; other grading companies are included when known. */
   gradedPrices: GradedPrice[];
   population: PsaPopulationSnapshot | null;
   fetchedAt: string;
+  /** The print's id at PokeInvest, so later lookups need no search. */
+  sourceId?: string;
+  /** When each detailed part was collected. Absent while only a summary is stored. */
+  pricesAt?: string;
+  censusAt?: string;
+  salesAt?: string;
+  recentSales?: SaleRecord[];
+  lowestListing?: ActiveListing | null;
+  /** Copies graded by CGC, known only as a total. */
+  cgcTotal?: number;
 };
+
+export type SnapshotPsaPart = Partial<SnapshotPsa> & Pick<SnapshotPsa, "fetchedAt">;
+
+/**
+ * Adds newly collected parts to what is stored. A summary (PSA 10 price and a
+ * bare total) never replaces prices or counts at every grade that are still in
+ * date, and a part nobody refreshed for too long is dropped, not carried along.
+ */
+export function mergeSnapshotPsa(
+  stored: SnapshotPsa | null,
+  next: SnapshotPsaPart,
+  nowMs: number,
+): SnapshotPsa {
+  const inDate = (value?: string) => isFreshTimestamp(value, SNAPSHOT_PSA_MAX_AGE_MS, nowMs);
+  const keepPrices = !next.pricesAt && inDate(stored?.pricesAt);
+  const keepCensus =
+    !next.population?.grades.length &&
+    Boolean(stored?.population?.grades.length) &&
+    inDate(stored?.censusAt ?? stored?.fetchedAt);
+  const keepSales = !next.salesAt && inDate(stored?.salesAt);
+
+  return {
+    fetchedAt: next.fetchedAt,
+    sourceId: next.sourceId ?? stored?.sourceId,
+    gradedPrices:
+      keepPrices || !next.gradedPrices?.length ? (stored?.gradedPrices ?? []) : next.gradedPrices,
+    population: keepCensus || !next.population ? (stored?.population ?? null) : next.population,
+    pricesAt: next.pricesAt ?? (keepPrices ? stored?.pricesAt : undefined),
+    censusAt: next.censusAt ?? (keepCensus ? (stored?.censusAt ?? stored?.fetchedAt) : undefined),
+    salesAt: next.salesAt ?? (keepSales ? stored?.salesAt : undefined),
+    recentSales: next.salesAt ? next.recentSales : keepSales ? stored?.recentSales : undefined,
+    lowestListing: next.pricesAt ? next.lowestListing : keepPrices ? stored?.lowestListing : undefined,
+    cgcTotal: next.cgcTotal ?? stored?.cgcTotal,
+  };
+}
 
 /** Puts a stored raw price on a card. Cards showing another finish are left alone. */
 export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {

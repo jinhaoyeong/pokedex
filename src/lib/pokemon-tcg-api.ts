@@ -8998,14 +8998,14 @@ export async function searchLiveCards(
   sort: SearchSortOption = DEFAULT_SEARCH_SORT,
 ): Promise<LiveSearchResponse> {
   if (!query.trim() && !setFilter?.trim() && sort === "relevance") {
-    const stored = getSnapshotTrendingResponse(language, page);
+    const stored = await getSnapshotTrendingResponse(language, page);
     if (stored) {
       return stored;
     }
   }
 
   const response = await searchCachedOrLiveCards(query, setFilter, page, language, sort);
-  const results = overlaySnapshotPrices(response.results);
+  const results = await overlaySnapshotPrices(response.results);
   return results === response.results
     ? response
     : { ...response, results: applySearchResultSort(results, sort) };

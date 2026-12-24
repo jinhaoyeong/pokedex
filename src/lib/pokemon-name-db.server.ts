@@ -237,6 +237,63 @@ function parseCardNameSuffix(name: string): { base: string; englishSuffix: strin
   return { base: trimmed, englishSuffix: "" };
 }
 
+let speciesNames: Array<{ japanese: string; english: string }> | null = null;
+
+function loadSpeciesNames() {
+  if (speciesNames) {
+    return speciesNames;
+  }
+  const db = getLocalNamesSqlite();
+  if (!db) {
+    return [];
+  }
+  try {
+    const rows = db
+      .prepare(
+        `SELECT n.name AS japanese, s.english_name AS english
+         FROM pokemon_species_names n JOIN pokemon_species s ON s.species_id = n.species_id
+         WHERE n.app_language = 'ja'`,
+      )
+      .all() as Array<{ japanese: string; english: string }>;
+    // Longest first, so Mewtwo is not read as Mew.
+    speciesNames = rows.sort((left, right) => right.japanese.length - left.japanese.length);
+    return speciesNames;
+  } catch {
+    return [];
+  }
+}
+
+function nameWords(value: string) {
+  const words = normalizeForSearch(value)
+    .replace(/['’.]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return ` ${words} `;
+}
+
+/**
+ * Whether a printed Japanese name and an English title are about the same
+ * species. Works for names with no exact translation on file, such as
+ * "ロケット団のミュウツーex" and "Team Rocket's Mewtwo ex". Trainer, Item and
+ * Energy cards name no species on either side ("neither").
+ */
+export function compareSpecies(
+  japaneseName: string,
+  englishTitle: string,
+): "same" | "different" | "neither" {
+  const species = loadSpeciesNames();
+  const printed = species.find(({ japanese }) => japaneseName.includes(japanese))?.english;
+  const title = nameWords(englishTitle);
+  const titled = species
+    .map(({ english }) => english)
+    .filter((english) => title.includes(nameWords(english)))
+    .sort((left, right) => right.length - left.length)[0];
+  if (!printed && !titled) {
+    return "neither";
+  }
+  return printed === titled ? "same" : "different";
+}
+
 /** Local-only JP→EN name resolve for search tiles. Never waits on Postgres. */
 export function resolveJapanesePrintedNameToEnglishSync(jpName: string): string | undefined {
   const trimmed = jpName.trim();

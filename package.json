@@ -13,6 +13,7 @@
     "test": "node --conditions=react-server --import tsx --test test/*.test.ts",
     "test:market:browser": "node scripts/test-market-browser.mjs",
     "cache:clear-market": "node scripts/clear-market-cache.mjs",
+    "crawl:publish": "node --conditions=react-server --import tsx scripts/publish-market-snapshots.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",

@@ -1,6 +1,7 @@
 import {
   boolean,
   bit,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -14,6 +15,9 @@ import {
   uuid,
   vector,
 } from "drizzle-orm/pg-core";
+
+import type { SnapshotMarket, SnapshotPsa } from "@/lib/market/market-snapshot";
+import type { TcgCard } from "@/types/pokemon";
 
 /**
  * Portfolio foundation schema (Supabase PostgreSQL).
@@ -309,6 +313,32 @@ export const marketEstimateDiagnostics = pgTable(
     uniqueIndex("market_estimate_diagnostics_fingerprint_unique").on(table.fingerprint),
     index("market_estimate_diagnostics_card_idx").on(table.cardSlug, table.grade),
     index("market_estimate_diagnostics_review_idx").on(table.reviewStatus, table.lastSeenAt),
+  ],
+);
+
+/**
+ * Copy of the market crawler's snapshots for the deployed app, written by
+ * `npm run crawl:publish`. Server only: the slab data in it is licensed for
+ * showing with a credit, not for passing on as a table.
+ */
+export const marketSnapshots = pgTable(
+  "market_snapshots",
+  {
+    slug: text("slug").primaryKey(),
+    catalogSlug: text("catalog_slug"),
+    languageCode: text("language_code").notNull(),
+    momentumScore: doublePrecision("momentum_score").notNull().default(0),
+    cardJson: jsonb("card_json").$type<TcgCard>().notNull(),
+    marketJson: jsonb("market_json").$type<SnapshotMarket>(),
+    priceAsOf: timestamp("price_as_of", { withTimezone: true }),
+    psaJson: jsonb("psa_json").$type<SnapshotPsa>(),
+    psaFetchedAt: timestamp("psa_fetched_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("market_snapshots_catalog_slug_idx").on(table.catalogSlug),
+    index("market_snapshots_momentum_idx").on(table.momentumScore),
+    index("market_snapshots_updated_idx").on(table.updatedAt),
   ],
 );
 

@@ -277,6 +277,10 @@ export interface PsaPopulationSnapshot {
   attribution?: "english_parallel_psa";
   /** Certified is a grading-company census; collection is first-party reported holdings. */
   populationKind?: "certified" | "collection";
+  /** Copies graded by CGC when only the total is published. */
+  cgcTotal?: number;
+  /** A newer PSA total than the counts in `grades`, from a source that gave no counts. */
+  latestPsaTotal?: number;
   /** Anonymous contributor count for a first-party collection census. */
   holderCount?: number;
 }
@@ -314,6 +318,8 @@ export interface SaleRecord {
   source: string;
   listingUrl?: string;
   seller?: string;
+  /** How it sold, when the marketplace says so. */
+  saleType?: "auction" | "best_offer" | "marketplace";
   confidence?: MarketConfidence;
   confidenceScore?: number;
   service?: GradingService;

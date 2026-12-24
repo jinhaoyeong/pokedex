@@ -16,9 +16,9 @@ import {
 import type { CardLanguageFilter, TcgCard } from "@/types/pokemon";
 
 /**
- * Local store written by `npm run crawl:market` and read by Dex and card
- * detail. Reads never touch the network: a missing or unreadable file simply
- * means "no snapshot" and callers keep their existing behaviour.
+ * Local store written by `npm run crawl:market`. A missing or unreadable file
+ * simply means "no snapshot". Pages read through market-snapshot-reader, which
+ * falls back to the copy published to Postgres when there is no local file.
  */
 
 /**
@@ -97,7 +97,8 @@ export function openMarketSnapshotDb(dbPath = marketSnapshotDbPath()): SnapshotD
       psa_error TEXT,
       psa_total_certified INTEGER,
       psa_json TEXT,
-      psa_fetched_at TEXT
+      psa_fetched_at TEXT,
+      updated_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_market_snapshots_momentum
       ON market_snapshots(momentum_score DESC);
@@ -112,6 +113,11 @@ export function openMarketSnapshotDb(dbPath = marketSnapshotDbPath()): SnapshotD
       PRIMARY KEY (slug, observed_on, source)
     ) WITHOUT ROWID;
   `);
+  const columns = db.pragma("table_info(market_snapshots)") as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "updated_at")) {
+    db.exec("ALTER TABLE market_snapshots ADD COLUMN updated_at TEXT");
+    db.exec("UPDATE market_snapshots SET updated_at = attempted_at");
+  }
   return db;
 }
 
@@ -156,18 +162,19 @@ export function writeSnapshot(db: SnapshotDb, input: SnapshotWrite) {
        market_price_usd, price_source, price_as_of,
        week_change_percent, week_change_usd, week_change_basis, momentum_score,
        market_json, card_json,
-       psa_status, psa_error, psa_total_certified, psa_json, psa_fetched_at
+       psa_status, psa_error, psa_total_certified, psa_json, psa_fetched_at, updated_at
      ) VALUES (
        @slug, @catalogSlug, @language, @status, @error, @attemptedAt,
        @price, @source, @asOf, @percent, @changeUsd, @basis, @momentum,
        @marketJson, @cardJson,
-       @psaStatus, @psaError, @psaTotal, @psaJson, @psaFetchedAt
+       @psaStatus, @psaError, @psaTotal, @psaJson, @psaFetchedAt, @attemptedAt
      )
      ON CONFLICT(slug) DO UPDATE SET
        catalog_slug = COALESCE(excluded.catalog_slug, catalog_slug),
        status = excluded.status,
        last_error = excluded.last_error,
        attempted_at = excluded.attempted_at,
+       updated_at = excluded.updated_at,
        card_json = COALESCE(excluded.card_json, card_json),
        psa_status = COALESCE(excluded.psa_status, psa_status),
        psa_error = CASE WHEN excluded.psa_status IS NULL THEN psa_error ELSE excluded.psa_error END
@@ -215,9 +222,29 @@ export function writeSnapshot(db: SnapshotDb, input: SnapshotWrite) {
   });
 }
 
+/** Stores slab detail collected after the card itself, leaving its crawl status alone. */
+export function writeStoredPsa(db: SnapshotDb, slug: string, psa: SnapshotPsa, updatedAt: string) {
+  db.prepare(
+    `UPDATE market_snapshots
+     SET psa_json = ?, psa_total_certified = ?, psa_fetched_at = ?, updated_at = ?
+     WHERE slug = ?`,
+  ).run(
+    JSON.stringify(psa),
+    psa.population?.totalCertified ?? null,
+    psa.fetchedAt,
+    updatedAt,
+    slug,
+  );
+}
+
 const globalForSnapshots = globalThis as unknown as {
   __pokedexMarketSnapshots?: { path: string; db: SnapshotDb };
 };
+
+/** Whether this machine has crawled. The deployed app has not, and reads Postgres instead. */
+export function hasLocalSnapshots() {
+  return getSnapshotReader() !== null;
+}
 
 function getSnapshotReader(): SnapshotDb | null {
   const dbPath = marketSnapshotDbPath();
@@ -253,21 +280,36 @@ function parseJson<T>(value: string | null): T | null {
 }
 
 /** Drops whatever has aged out, so callers only ever see usable data. */
-function rowToSnapshot(row: SnapshotRow, nowMs: number): StoredSnapshot | null {
-  const card = parseJson<TcgCard>(row.card_json);
-  if (!card) {
-    return null;
-  }
+export function toStoredSnapshot(
+  row: {
+    card: TcgCard | null;
+    market: SnapshotMarket | null;
+    priceAsOf: string | null;
+    psa: SnapshotPsa | null;
+    psaFetchedAt: string | null;
+  },
+  nowMs: number,
+): StoredSnapshot | null {
+  return row.card
+    ? {
+        card: row.card,
+        market: isFreshTimestamp(row.priceAsOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs) ? row.market : null,
+        psa: isFreshTimestamp(row.psaFetchedAt, SNAPSHOT_PSA_MAX_AGE_MS, nowMs) ? row.psa : null,
+      }
+    : null;
+}
 
-  return {
-    card,
-    market: isFreshTimestamp(row.price_as_of, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)
-      ? parseJson<SnapshotMarket>(row.market_json)
-      : null,
-    psa: isFreshTimestamp(row.psa_fetched_at, SNAPSHOT_PSA_MAX_AGE_MS, nowMs)
-      ? parseJson<SnapshotPsa>(row.psa_json)
-      : null,
-  };
+function rowToSnapshot(row: SnapshotRow, nowMs: number): StoredSnapshot | null {
+  return toStoredSnapshot(
+    {
+      card: parseJson(row.card_json),
+      market: parseJson(row.market_json),
+      priceAsOf: row.price_as_of,
+      psa: parseJson(row.psa_json),
+      psaFetchedAt: row.psa_fetched_at,
+    },
+    nowMs,
+  );
 }
 
 const SNAPSHOT_COLUMNS =

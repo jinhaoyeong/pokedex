@@ -13,18 +13,19 @@ import {
   canonicalSnapshotSlug,
   isFreshTimestamp,
   isSamePrint,
+  mergeSnapshotPsa,
   quoteFromTcgdexCard,
   resolveWeekMove,
   withSnapshotMarket,
   type CrawlTarget,
   type SnapshotMarket,
-  type SnapshotPsa,
 } from "@/lib/market/market-snapshot";
 import {
   readObservations,
   readStoredPsa,
   recordObservation,
   writeSnapshot,
+  writeStoredPsa,
   type PsaCrawlStatus,
   type SnapshotDb,
   type SnapshotStatus,
@@ -34,7 +35,13 @@ import {
   fetchPriceChartingMarketPrice,
   isPriceChartingApiConfigured,
 } from "@/lib/market/pricecharting-provider";
-import { createPokeInvestLookup } from "@/lib/market/pokeinvest-provider";
+import {
+  createPokeInvestLookup,
+  readPokeInvestPsa,
+  readPokeInvestSales,
+  type PokeInvestLookup,
+  type SetPrint,
+} from "@/lib/market/pokeinvest-provider";
 import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
 import type { TcgdexCardBrief, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
@@ -57,6 +64,7 @@ export type PsaLookup = {
   error?: string;
   gradedPrices?: GradedPrice[];
   population?: PsaPopulationSnapshot | null;
+  sourceId?: string;
 };
 
 /** Network edges of the crawler, replaceable in tests. */
@@ -169,23 +177,59 @@ async function fetchPsaFromPriceCharting(card: TcgCard, minIntervalMs: number): 
 }
 
 /** PokeInvest first; PriceCharting for prints it does not list or when it fails. */
-function createPsaSource(minIntervalMs: number): CrawlSources["fetchPsa"] {
-  const fromPokeInvest = createPokeInvestLookup(minIntervalMs);
-
+function createPsaSource(
+  minIntervalMs: number,
+  pokeInvest: PokeInvestLookup,
+): CrawlSources["fetchPsa"] {
   return async (card) => {
     let failure: string | undefined;
     try {
-      const found = await fromPokeInvest(card);
-      if (found) {
-        return { status: "ok", ...found };
+      const match = await pokeInvest.find(card);
+      const found = match ? readPokeInvestPsa(match, null, null) : null;
+      if (found?.gradedPrices.length || found?.population) {
+        return {
+          status: "ok",
+          gradedPrices: found.gradedPrices,
+          population: found.population,
+          sourceId: match?.id,
+        };
       }
     } catch (error) {
       failure = errorMessage(error);
     }
     const fallback = await fetchPsaFromPriceCharting(card, minIntervalMs);
-    return fallback.status === "ok" || !failure
-      ? fallback
-      : { ...fallback, status: "error", error: [failure, fallback.error].filter(Boolean).join("; ") };
+    if (fallback.status === "ok") {
+      return fallback;
+    }
+    if (failure) {
+      const error = [failure, fallback.error].filter(Boolean).join("; ");
+      return { ...fallback, status: "error", error };
+    }
+    // The main source answered and does not list this print, so there is nothing to retry soon.
+    return {
+      ...fallback,
+      status: "no_match",
+      error: ["PokeInvest does not list this print", fallback.error].filter(Boolean).join("; "),
+    };
+  };
+}
+
+/** Our own cards in a set, for checking that a source numbers the set as we do. */
+export function createSetPrintsReader(index: InstanceType<typeof Database>) {
+  const sets = new Map<string, SetPrint[]>();
+  return (card: TcgCard): SetPrint[] => {
+    const key = `${card.language}:${card.setId}`;
+    let prints = sets.get(key);
+    if (!prints) {
+      prints = index
+        .prepare(
+          `SELECT COALESCE(localized_name, name) AS name, collector_number AS collectorNumber
+           FROM cards_index WHERE language_code = ? AND set_id = ?`,
+        )
+        .all(card.language, card.setId) as SetPrint[];
+      sets.set(key, prints);
+    }
+    return prints;
   };
 }
 
@@ -231,7 +275,10 @@ export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>)
   return candidates.find((candidate) => candidate && knownIds.has(candidate)) ?? null;
 }
 
-export function createNetworkSources(minIntervalMs: number): CrawlSources {
+export function createNetworkSources(
+  minIntervalMs: number,
+  pokeInvest = createPokeInvestLookup(minIntervalMs),
+): CrawlSources {
   const setBriefs = new Map<string, Promise<TcgdexCardBrief[]>>();
   let englishSetIds: Promise<Set<string>> | null = null;
 
@@ -287,7 +334,7 @@ export function createNetworkSources(minIntervalMs: number): CrawlSources {
         : null;
       return card && isSamePrint(target, card) ? card : null;
     },
-    fetchPsa: createPsaSource(minIntervalMs),
+    fetchPsa: createPsaSource(minIntervalMs, pokeInvest),
   };
 }
 
@@ -356,22 +403,22 @@ export async function crawlCard(
     priceHistory: observedHistory(db, slug, quote.source),
   };
 
-  // Counts at every grade are the complete answer. A total alone is asked about
-  // again on the next crawl, and never replaces a complete answer still in date.
   const stored = readStoredPsa(db, slug, nowMs);
-  const storedIsComplete = Boolean(stored?.population?.grades.length);
-  const lookup: PsaLookup =
-    storedIsComplete && isFreshTimestamp(stored?.fetchedAt, PSA_REFRESH_MS, nowMs)
-      ? { status: "ok" }
-      : await sources.fetchPsa(card);
-  const isNew = Boolean(lookup.gradedPrices?.length || lookup.population);
-  const psa: SnapshotPsa | undefined =
-    isNew && !(storedIsComplete && !lookup.population?.grades.length)
-      ? {
-          gradedPrices: lookup.gradedPrices ?? [],
-          population: lookup.population ?? null,
-          fetchedAt: base.attemptedAt,
-        }
+  const lookup: PsaLookup = isFreshTimestamp(stored?.fetchedAt, PSA_REFRESH_MS, nowMs)
+    ? { status: "ok" }
+    : await sources.fetchPsa(card);
+  const psa =
+    lookup.gradedPrices?.length || lookup.population
+      ? mergeSnapshotPsa(
+          stored,
+          {
+            gradedPrices: lookup.gradedPrices,
+            population: lookup.population,
+            sourceId: lookup.sourceId,
+            fetchedAt: base.attemptedAt,
+          },
+          nowMs,
+        )
       : undefined;
 
   writeSnapshot(db, {
@@ -386,6 +433,135 @@ export async function crawlCard(
     psa,
   });
   return { slug, name: target.name, status: "ok", market, psaStatus: lookup.status, error: lookup.error };
+}
+
+type SlabTarget = { slug: string; card: TcgCard };
+
+/**
+ * Cards whose prices at every grade, counts at every grade or recent sales are
+ * missing or a week old. The strongest movers and the most valuable cards take
+ * turns, because the daily allowance covers only a few dozen cards.
+ */
+export function selectSlabTargets(db: SnapshotDb, nowMs = Date.now()): SlabTarget[] {
+  const cutoff = new Date(nowMs - PSA_REFRESH_MS).toISOString();
+  const rows = db
+    .prepare(
+      `WITH ranked AS (
+         SELECT slug, card_json, psa_json, psa_total_certified,
+           ROW_NUMBER() OVER (ORDER BY momentum_score DESC, market_price_usd DESC, slug) AS by_move,
+           ROW_NUMBER() OVER (ORDER BY market_price_usd DESC, slug) AS by_price
+         FROM market_snapshots
+         WHERE card_json IS NOT NULL AND psa_json IS NOT NULL
+       )
+       SELECT slug, card_json FROM ranked
+       WHERE COALESCE(json_extract(psa_json, '$.pricesAt'), '') < @cutoff
+          OR COALESCE(json_extract(psa_json, '$.censusAt'), '') < @cutoff
+          OR COALESCE(json_extract(psa_json, '$.salesAt'), '') < @cutoff
+       ORDER BY MIN(by_move, by_price), by_move`,
+    )
+    .all({ cutoff }) as Array<{ slug: string; card_json: string }>;
+  return rows.map((row) => ({ slug: row.slug, card: JSON.parse(row.card_json) as TcgCard }));
+}
+
+/** Collects whatever slab detail is due for one card and stores it. */
+export async function crawlSlabDetail(
+  db: SnapshotDb,
+  target: SlabTarget,
+  pokeInvest: PokeInvestLookup,
+  nowMs = Date.now(),
+): Promise<{ prices: boolean; census: boolean; sales: boolean } | null> {
+  const stored = readStoredPsa(db, target.slug, nowMs);
+  const isDue = (collectedAt?: string) => !isFreshTimestamp(collectedAt, PSA_REFRESH_MS, nowMs);
+  const due = {
+    prices: isDue(stored?.pricesAt),
+    census: isDue(stored?.censusAt),
+    sales: isDue(stored?.salesAt),
+  };
+  if (!stored || !pokeInvest.canCollect(due)) {
+    return null;
+  }
+  const match = stored.sourceId
+    ? {
+        id: stored.sourceId,
+        name: target.card.name,
+        page_url: stored.gradedPrices[0]?.sourceUrl ?? stored.population?.sourceUrl,
+      }
+    : await pokeInvest.find(target.card);
+  if (!match) {
+    return null;
+  }
+
+  const answer = await pokeInvest.collect(match, due);
+  const got = {
+    prices: Boolean(answer.prices),
+    census: Boolean(answer.census),
+    sales: Boolean(answer.sales),
+  };
+  if (!got.prices && !got.census && !got.sales) {
+    return got;
+  }
+
+  const at = new Date(nowMs).toISOString();
+  const read = readPokeInvestPsa(match, answer.prices, answer.census);
+  writeStoredPsa(
+    db,
+    target.slug,
+    mergeSnapshotPsa(
+      stored,
+      {
+        // Detail does not renew the summary's own date.
+        fetchedAt: stored.fetchedAt,
+        sourceId: match.id,
+        cgcTotal: read.cgcTotal,
+        ...(got.prices
+          ? { gradedPrices: read.gradedPrices, lowestListing: read.lowestListing, pricesAt: at }
+          : {}),
+        ...(got.census ? { population: read.population, censusAt: at } : {}),
+        ...(got.sales ? { recentSales: readPokeInvestSales(match, answer.sales), salesAt: at } : {}),
+      },
+      nowMs,
+    ),
+    at,
+  );
+  return got;
+}
+
+/** Spends the day's allowance on slab detail, one card at a time, and stops when it is used up. */
+export async function runSlabDetailCrawl(
+  db: SnapshotDb,
+  pokeInvest: PokeInvestLookup,
+  options: {
+    max: number;
+    signal?: AbortSignal;
+    onCard?: (slug: string, got: NonNullable<Awaited<ReturnType<typeof crawlSlabDetail>>>) => void;
+  },
+) {
+  const totals = { cards: 0, prices: 0, census: 0, sales: 0 };
+  let stoppedBy: string | null = null;
+  for (const target of selectSlabTargets(db)) {
+    if (options.signal?.aborted || (options.max > 0 && totals.cards >= options.max)) {
+      break;
+    }
+    if (!pokeInvest.canCollect({ prices: true, census: true, sales: true })) {
+      stoppedBy = "today's PokeInvest allowance is used up";
+      break;
+    }
+    let got: Awaited<ReturnType<typeof crawlSlabDetail>>;
+    try {
+      got = await crawlSlabDetail(db, target, pokeInvest);
+    } catch (error) {
+      stoppedBy = errorMessage(error);
+      break;
+    }
+    if (got && (got.prices || got.census || got.sales)) {
+      totals.cards += 1;
+      totals.prices += got.prices ? 1 : 0;
+      totals.census += got.census ? 1 : 0;
+      totals.sales += got.sales ? 1 : 0;
+      options.onCard?.(target.slug, got);
+    }
+  }
+  return { ...totals, stoppedBy };
 }
 
 type IndexRow = {
@@ -433,7 +609,12 @@ export function selectCrawlTargets(
   const recent = new Set(
     (
       db
-        .prepare("SELECT slug FROM market_snapshots WHERE status != 'error' AND attempted_at >= ?")
+        .prepare(
+          // A card whose slab lookup was refused or failed is due again at once.
+          `SELECT slug FROM market_snapshots
+           WHERE status != 'error' AND attempted_at >= ?
+             AND COALESCE(psa_status, '') NOT IN ('blocked', 'error')`,
+        )
         .all(cutoff) as Array<{ slug: string }>
     ).map((row) => row.slug),
   );

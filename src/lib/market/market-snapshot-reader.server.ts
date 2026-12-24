@@ -1,0 +1,114 @@
+import "server-only";
+
+import { and, desc, eq, gt, gte, inArray, or } from "drizzle-orm";
+
+import { withCacheDb } from "@/db/safe-db";
+import { marketSnapshots } from "@/db/schema";
+import { SNAPSHOT_PRICE_MAX_AGE_MS } from "@/lib/market/market-snapshot";
+import {
+  hasLocalSnapshots,
+  readMomentumSnapshots,
+  readSnapshots,
+  toStoredSnapshot,
+  type StoredSnapshot,
+} from "@/lib/market/market-snapshot-store.server";
+import type { CardLanguageFilter } from "@/types/pokemon";
+
+/**
+ * Snapshots for pages. The machine that crawls reads its own file. Anywhere
+ * else, such as the deployed site, they come from the copy that
+ * `npm run crawl:publish` puts in Postgres. A slow or missing database means
+ * "no snapshot", never a slow or broken page.
+ */
+const READ_TIMEOUT_MS = 1_000;
+const MOVERS_TTL_MS = 5 * 60_000;
+
+type PublishedRow = typeof marketSnapshots.$inferSelect;
+
+function fromPublished(row: PublishedRow, nowMs: number) {
+  return toStoredSnapshot(
+    {
+      card: row.cardJson,
+      market: row.marketJson,
+      priceAsOf: row.priceAsOf?.toISOString() ?? null,
+      psa: row.psaJson,
+      psaFetchedAt: row.psaFetchedAt?.toISOString() ?? null,
+    },
+    nowMs,
+  );
+}
+
+/** Keyed by the slug that was asked for, like `readSnapshots`. */
+export async function loadSnapshots(
+  slugs: string[],
+  nowMs = Date.now(),
+): Promise<Map<string, StoredSnapshot>> {
+  if (hasLocalSnapshots()) {
+    return readSnapshots(slugs, nowMs);
+  }
+  const found = new Map<string, StoredSnapshot>();
+  if (!slugs.length) {
+    return found;
+  }
+
+  const rows = await withCacheDb(
+    (db) =>
+      db
+        .select()
+        .from(marketSnapshots)
+        .where(or(inArray(marketSnapshots.slug, slugs), inArray(marketSnapshots.catalogSlug, slugs))),
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+  const wanted = new Set(slugs);
+  for (const row of rows ?? []) {
+    const snapshot = fromPublished(row, nowMs);
+    for (const key of [row.catalogSlug, row.slug]) {
+      if (snapshot && key && wanted.has(key)) {
+        found.set(key, snapshot);
+      }
+    }
+  }
+  return found;
+}
+
+const movers = new Map<string, { at: number; snapshots: StoredSnapshot[] }>();
+
+/** Fresh movers, strongest first. */
+export async function loadMomentumSnapshots(
+  language: CardLanguageFilter,
+  limit: number,
+  nowMs = Date.now(),
+): Promise<StoredSnapshot[]> {
+  if (hasLocalSnapshots()) {
+    return readMomentumSnapshots(language, limit, nowMs);
+  }
+  const key = `${language}:${limit}`;
+  const cached = movers.get(key);
+  if (cached && nowMs - cached.at < MOVERS_TTL_MS) {
+    return cached.snapshots;
+  }
+
+  const rows = await withCacheDb(
+    (db) =>
+      db
+        .select()
+        .from(marketSnapshots)
+        .where(
+          and(
+            gt(marketSnapshots.momentumScore, 0),
+            gte(marketSnapshots.priceAsOf, new Date(nowMs - SNAPSHOT_PRICE_MAX_AGE_MS)),
+            language === "all" ? undefined : eq(marketSnapshots.languageCode, language),
+          ),
+        )
+        .orderBy(desc(marketSnapshots.momentumScore))
+        .limit(limit),
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+  if (!rows) {
+    // Not an answer, so it is not remembered as "no movers".
+    return [];
+  }
+  const snapshots = rows.flatMap((row) => fromPublished(row, nowMs) ?? []);
+  movers.set(key, { at: nowMs, snapshots });
+  return snapshots;
+}

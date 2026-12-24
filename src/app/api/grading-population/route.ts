@@ -67,19 +67,21 @@ export async function GET(request: Request) {
     [...params.entries()].sort(([left], [right]) => left.localeCompare(right)),
   ).toString()}`;
   /** The market crawler may hold a later census for this print. */
-  const withCrawledCensus = (census: PsaPopulationSnapshot | null) =>
-    applySnapshotPsaToGradingMarket(
+  const withCrawledCensus = async (census: PsaPopulationSnapshot | null) => {
+    const merged = await applySnapshotPsaToGradingMarket(
       { psaPopulation: census },
       { slug: params.get("slug")?.trim(), finish: parseCardFinishId(params.get("finish")) },
-    ).psaPopulation;
-  const withLatestCensus = (result: Awaited<ReturnType<typeof fetchGradingPopulations>>) => {
-    const latest = withCrawledCensus(result.primaryPopulation ?? null);
+    );
+    return merged.psaPopulation;
+  };
+  const withLatestCensus = async (result: Awaited<ReturnType<typeof fetchGradingPopulations>>) => {
+    const latest = await withCrawledCensus(result.primaryPopulation ?? null);
     return latest && latest !== result.primaryPopulation ? storedCensusResult(latest) : result;
   };
   const memoized = readCachedResponse<Awaited<ReturnType<typeof fetchGradingPopulations>>>(memoKey);
 
   if (memoized) {
-    return NextResponse.json(withLatestCensus(memoized), {
+    return NextResponse.json(await withLatestCensus(memoized), {
       headers: { "Cache-Control": EDGE_CACHE_CONTROL, "X-Memory-Cache": "hit" },
     });
   }
@@ -118,7 +120,7 @@ export async function GET(request: Request) {
   // the providers are the fallback that fills it.
   const stored = await readStoredPopulation(storeKey);
   // A crawled total without grades does not stop the providers from being asked.
-  const known = withCrawledCensus(stored?.snapshot ?? null);
+  const known = await withCrawledCensus(stored?.snapshot ?? null);
   if (known && (known.grades.length > 0 || censusHasSignal(stored?.snapshot))) {
     return NextResponse.json(storedCensusResult(known), {
       headers: { "Cache-Control": EDGE_CACHE_CONTROL, "X-Population-Source": "store" },
@@ -178,7 +180,7 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json(withLatestCensus(result), {
+    return NextResponse.json(await withLatestCensus(result), {
       headers: {
         "Cache-Control": hasSignal ? EDGE_CACHE_CONTROL : "no-store",
       },

@@ -9,21 +9,42 @@ import {
 import { isSamePrint } from "@/lib/market/market-snapshot";
 import { CRAWLER_USER_AGENT, PublicPageBlockedError } from "@/lib/public-page-fetch";
 import { POKEINVEST_SOURCE, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
-import type { GradedPrice, PsaPopulationSnapshot, TcgCard } from "@/types/pokemon";
+import { compareSpecies } from "@/lib/pokemon-name-db.server";
+import type {
+  ActiveListing,
+  GradedPrice,
+  GradingService,
+  PsaPopulationSnapshot,
+  SaleRecord,
+  TcgCard,
+} from "@/types/pokemon";
 
 /**
- * PSA prices and population from PokeInvest's public API
+ * Slab prices, population and sales from PokeInvest's public API
  * (https://www.pokeinvest.io/developers). Crawler only.
  *
- * Search needs no key and answers with the PSA 10 price and PSA total. The
- * price at every grade and the count at every grade cost one call each, from
- * 50 a day without a key or the monthly allowance of POKEINVEST_API_KEY.
- * Its terms allow showing the numbers when the screen credits PokeInvest.
+ * Search answers with the PSA 10 price and PSA total of up to 25 cards, 300
+ * times a day. Prices at every grade, counts at every grade and recent sales
+ * cost one call each. Without a key that is 30 short price answers a day plus 50
+ * calls a day for everything else; POKEINVEST_API_KEY replaces those two with a
+ * monthly allowance. Every limit is per day and is never worked around: the
+ * first refusal ends that kind of request for the run.
+ * Its terms allow storing and showing the numbers when the screen credits
+ * PokeInvest, and forbid passing on the raw data, so never commit the database.
  */
 const HOST = "www.pokeinvest.io";
 const TIMEOUT_MS = 10_000;
-const MIN_INTERVAL_MS = 1_000;
-const SEARCH_LIMIT = 10;
+const MIN_INTERVAL_MS = 1_500;
+/** The most one search returns. */
+const SEARCH_LIMIT = 25;
+/** Enough for a recent-sales list without holding PokeInvest's full record. */
+const SALES_LIMIT = 20;
+const SALES_DAYS = 365;
+/** Cards of a set that must agree before its numbering is trusted without a name. */
+const MIN_NUMBERING_MATCHES = 3;
+
+/** What reading a card's detail needs to know about it. */
+export type PokeInvestMatch = Pick<PokeInvestSearchCard, "id" | "name" | "page_url" | "psa_10_usd" | "psa_population">;
 
 export type PokeInvestSearchCard = {
   id: string;
@@ -46,6 +67,29 @@ export type PokeInvestPrices = {
     sales?: number;
     newest_sale?: { date?: string | null } | null;
   }>;
+  population?: { cgc_total?: number | null };
+  best_live_listing?: {
+    grade?: string;
+    total_usd?: number;
+    url?: string;
+    checked_at?: string | null;
+  } | null;
+};
+
+export type PokeInvestSales = {
+  pokeinvest_id?: string;
+  sales?: Array<{
+    date?: string;
+    price_usd?: number;
+    platform?: string;
+    sale_type?: string;
+    title?: string | null;
+    url?: string | null;
+    grader?: string | null;
+    grade?: string | null;
+    status?: string;
+    outlier?: boolean | null;
+  }>;
 };
 
 export type PokeInvestPopulation = {
@@ -57,9 +101,21 @@ export type PokeInvestPopulation = {
 export type PokeInvestPsa = {
   gradedPrices: GradedPrice[];
   population: PsaPopulationSnapshot | null;
+  lowestListing: ActiveListing | null;
+  cgcTotal?: number;
 };
 
-/** The call allowance is used up. Search keeps working without it. */
+/** The parts of a card's slab data that are due, one call each. */
+export type PokeInvestParts = { prices: boolean; census: boolean; sales: boolean };
+
+/** What one detail lookup brought back. A part is null when it was not asked for or not allowed. */
+export type PokeInvestDetail = {
+  prices: PokeInvestPrices | null;
+  census: PokeInvestPopulation | null;
+  sales: PokeInvestSales | null;
+};
+
+/** The day's (or month's) allowance for this kind of request is used up. */
 class PokeInvestAllowanceError extends Error {}
 
 function normalizeSet(value: string) {
@@ -68,6 +124,9 @@ function normalizeSet(value: string) {
     .toLowerCase()
     .replace(/&/g, "and")
     .replace(/^pokemon\s+/, "")
+    // "The Glory of Team Rocket" and "Terastal Festival ex" are listed without these.
+    .replace(/^the\s+/, "")
+    .replace(/\s+ex$/, "")
     .replace(/[^a-z0-9]+/g, "");
 }
 
@@ -104,28 +163,83 @@ function variantFor(card: TcgCard) {
   }
 }
 
-/** The one search result that is this exact print, or null when none or several are. */
+function readCandidate(candidate: PokeInvestSearchCard) {
+  const [, title, variant = ""] =
+    candidate.name.replace(/\s*#\S+$/, "").match(/^(.*?)(?:\s*\[([^\]]+)\])?$/) ?? [];
+  return {
+    title: title ?? candidate.name,
+    variant: variant.toLowerCase(),
+    number: candidate.number?.split("/")[0] ?? "",
+  };
+}
+
+function sameNumber(left: string, right: string) {
+  // The name is not in question here, so both sides are given the same one.
+  return isSamePrint({ name: "x", collectorNumber: left }, { name: "x", localId: right });
+}
+
+/** One of our own cards in a set, for checking that a source numbers the set as we do. */
+export type SetPrint = { name: string; collectorNumber: string };
+
+/**
+ * Whether PokeInvest numbers a Japanese set the way our index does, shown by the
+ * Pokemon in it: enough of them name the same species at the same number, and
+ * none names a different one.
+ */
+export function isSetNumberingShared(
+  card: TcgCard,
+  prints: SetPrint[],
+  candidates: PokeInvestSearchCard[],
+) {
+  let agreed = 0;
+  for (const candidate of candidates) {
+    if (candidate.type !== "card" || !isSameSet(card, candidate.set)) {
+      continue;
+    }
+    const { title, number } = readCandidate(candidate);
+    const print = prints.find((entry) => sameNumber(entry.collectorNumber, number));
+    const species = print ? compareSpecies(print.name, title) : "neither";
+    if (species === "different") {
+      return false;
+    }
+    agreed += species === "same" ? 1 : 0;
+  }
+  return agreed >= MIN_NUMBERING_MATCHES;
+}
+
+/**
+ * The one search result that is this exact print, or null when none or several
+ * are. Set, language, number and variant always have to agree, and so does the
+ * name. A Japanese card we have no English name for is accepted when both names
+ * are about the same species, or, for a Trainer or Energy card, when the set is
+ * known to be numbered alike (`isNumberingShared`).
+ */
 export function matchPokeInvestCard(
   card: TcgCard,
   candidates: PokeInvestSearchCard[],
+  isNumberingShared = false,
 ): PokeInvestSearchCard | null {
   const name = card.language === "en" ? card.name : card.englishName;
-  if (!name) {
-    return null;
-  }
+  const printedName = card.localizedName ?? card.name;
 
   const matches = candidates.filter((candidate) => {
-    const [, title, variant = ""] =
-      candidate.name.replace(/\s*#\S+$/, "").match(/^(.*?)(?:\s*\[([^\]]+)\])?$/) ?? [];
-    return (
-      candidate.type === "card" &&
-      variant.toLowerCase() === variantFor(card) &&
-      isSamePrint(
+    const { title, variant, number } = readCandidate(candidate);
+    if (
+      candidate.type !== "card" ||
+      variant !== variantFor(card) ||
+      !sameNumber(card.collectorNumber, number) ||
+      !isSameSet(card, candidate.set)
+    ) {
+      return false;
+    }
+    if (name) {
+      return isSamePrint(
         { name, collectorNumber: card.collectorNumber },
-        { name: title, localId: candidate.number?.split("/")[0] },
-      ) &&
-      isSameSet(card, candidate.set)
-    );
+        { name: title, localId: number },
+      );
+    }
+    const species = card.language === "ja" ? compareSpecies(printedName, title) : "different";
+    return species === "same" || (species === "neither" && isNumberingShared);
   });
   return matches.length === 1 ? matches[0] : null;
 }
@@ -134,25 +248,85 @@ function positive(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function pageUrl(match: PokeInvestSearchCard) {
+function pageUrl(match: PokeInvestMatch) {
   return match.page_url?.startsWith(`${POKEINVEST_URL}/`) ? match.page_url : POKEINVEST_URL;
 }
 
+const GRADERS: GradingService[] = ["PSA", "BGS", "CGC", "SGC", "TAG"];
+
+/** Our label for a grade: "PSA 9", "CGC 10 Pristine", "BGS 10 Black", or null for other graders. */
+function gradeLabel(grader?: string | null, grade?: string | null) {
+  const service = GRADERS.find((entry) => entry === grader);
+  const number = grade?.match(/\d+(?:\.\d+)?/)?.[0];
+  if (!service || !grade || !number) {
+    return null;
+  }
+  const tier = /pristine/i.test(grade) ? " Pristine" : /black/i.test(grade) ? " Black" : "";
+  return { service, grade: `${service} ${number}${tier}` };
+}
+
+function readListing(prices: PokeInvestPrices | null, title: string): ActiveListing | null {
+  const listing = prices?.best_live_listing;
+  if (!listing?.url?.startsWith("https://") || !positive(listing.total_usd) || !listing.checked_at) {
+    return null;
+  }
+  return {
+    title,
+    priceUsd: listing.total_usd!,
+    grade: listing.grade ?? "Ungraded",
+    source: /(^|\.)ebay\./.test(new URL(listing.url).hostname) ? "eBay" : "Marketplace",
+    listingUrl: listing.url,
+    fetchedAt: listing.checked_at,
+  };
+}
+
+export function readPokeInvestSales(
+  match: PokeInvestMatch,
+  answer: PokeInvestSales | null,
+): SaleRecord[] {
+  return (answer?.sales ?? []).flatMap((sale): SaleRecord[] => {
+    const slab = gradeLabel(sale.grader, sale.grade);
+    // A slab from a grader the app does not know must not be shown as a raw sale.
+    if (!sale.date || !positive(sale.price_usd) || sale.status === "held" || (sale.grader && !slab)) {
+      return [];
+    }
+    const saleType = (["auction", "best_offer", "marketplace"] as const).find(
+      (type) => type === sale.sale_type,
+    );
+    return [
+      {
+        date: sale.date,
+        title: sale.title?.trim() || match.name,
+        condition: slab?.grade ?? "Ungraded",
+        price: sale.price_usd!,
+        source: sale.platform?.trim() || "Marketplace",
+        service: slab?.service ?? "RAW",
+        evidenceType: "sold_comp",
+        sourceUrl: pageUrl(match),
+        ...(sale.url?.startsWith("https://") ? { listingUrl: sale.url } : {}),
+        ...(saleType ? { saleType } : {}),
+        ...(sale.outlier ? { warning: "Far from other sales at this grade" } : {}),
+      },
+    ];
+  });
+}
+
 export function readPokeInvestPsa(
-  match: PokeInvestSearchCard,
+  match: PokeInvestMatch,
   prices: PokeInvestPrices | null,
   census: PokeInvestPopulation | null,
 ): PokeInvestPsa {
   const sourceUrl = pageUrl(match);
-  const row = { source: POKEINVEST_SOURCE, sourceUrl, service: "PSA", evidenceType: "guide_snapshot" } as const;
+  const row = { source: POKEINVEST_SOURCE, sourceUrl, evidenceType: "guide_snapshot" } as const;
 
   const gradedPrices: GradedPrice[] = (prices?.graded ?? []).flatMap((entry) => {
     const value = positive(entry.median_usd);
-    return entry.grader === "PSA" && entry.grade && value
+    const slab = gradeLabel(entry.grader, entry.grade);
+    return slab && value
       ? [
           {
             ...row,
-            grade: `PSA ${entry.grade}`,
+            ...slab,
             value,
             populationCount: 0,
             saleCount: entry.sales,
@@ -167,6 +341,7 @@ export function readPokeInvestPsa(
   if (!gradedPrices.length && positive(match.psa_10_usd)) {
     gradedPrices.push({
       ...row,
+      service: "PSA",
       grade: "PSA 10",
       value: match.psa_10_usd!,
       populationCount: 0,
@@ -186,6 +361,8 @@ export function readPokeInvestPsa(
 
   return {
     gradedPrices,
+    lowestListing: readListing(prices, match.name),
+    cgcTotal: positive(prices?.population?.cgc_total) || undefined,
     population: total
       ? {
           status: "verified",
@@ -221,11 +398,11 @@ async function request<T>(pathname: string, minIntervalMs: number): Promise<T | 
       if (response.status === 404) {
         return null;
       }
-      if (response.status === 429 && !pathname.startsWith("search")) {
+      if (response.status === 429) {
         throw new PokeInvestAllowanceError("PokeInvest call allowance is used up");
       }
       if (!response.ok) {
-        const refused = [401, 403, 429].includes(response.status);
+        const refused = [401, 403].includes(response.status);
         recordHostFailure(HOST, { threshold: 5, cooldownMs: 60 * 60_000, openImmediately: refused });
         const message = `PokeInvest returned HTTP ${response.status}`;
         throw refused ? new PublicPageBlockedError(response.status, message) : new Error(message);
@@ -237,55 +414,113 @@ async function request<T>(pathname: string, minIntervalMs: number): Promise<T | 
   );
 }
 
-/** One lookup per crawl run, so a spent allowance is asked about only once. */
-export function createPokeInvestLookup(minIntervalMs: number) {
-  let allowanceSpent = false;
+/** One lookup per crawl run, so sets are searched once and a spent allowance is asked about once. */
+export function createPokeInvestLookup(
+  minIntervalMs: number,
+  /** Every card we index in this card's set, needed only to check a set's numbering. */
+  printsInSet: (card: TcgCard) => SetPrint[] = () => [],
+) {
+  const spent = { search: false, answers: false, calls: false };
+  const sets = new Map<string, Promise<PokeInvestSearchCard[]>>();
 
-  const detail = async <T extends { pokeinvest_id?: string }>(kind: string, id: string) => {
-    if (allowanceSpent) {
+  const ask = async <T>(allowance: keyof typeof spent, pathname: string) => {
+    if (spent[allowance]) {
       return null;
     }
     try {
-      const answer = await request<T>(`${kind}/${encodeURIComponent(id)}`, minIntervalMs);
-      return answer?.pokeinvest_id === id ? answer : null;
+      return await request<T>(pathname, minIntervalMs);
     } catch (error) {
       if (!(error instanceof PokeInvestAllowanceError)) {
         throw error;
       }
-      allowanceSpent = true;
+      spent[allowance] = true;
       return null;
     }
   };
 
-  return async (card: TcgCard): Promise<PokeInvestPsa | null> => {
-    const name = card.language === "en" ? card.name : card.englishName;
-    if (!name || !card.setEnglishName) {
-      return null;
+  const detail = async <T extends { pokeinvest_id?: string }>(kind: string, id: string, query = "") => {
+    const answer = await ask<T>("calls", `${kind}/${encodeURIComponent(id)}${query}`);
+    return answer?.pokeinvest_id === id ? answer : null;
+  };
+
+  const prices = async (id: string): Promise<PokeInvestPrices | null> => {
+    if (!process.env.POKEINVEST_API_KEY?.trim()) {
+      const answer = await ask<PokeInvestPrices & { card?: { id?: string } }>(
+        "answers",
+        `price?${new URLSearchParams({ q: id })}`,
+      );
+      if (answer?.card?.id === id) {
+        return answer;
+      }
     }
+    return detail<PokeInvestPrices>("prices", id);
+  };
+
+  const search = async (query: string) => {
     if (isHostCircuitOpen(HOST)) {
       throw new Error("PokeInvest is refusing or failing requests");
     }
-
-    const query = [
-      name,
-      card.collectorNumber.replace(/^0+(?=\d)/, ""),
-      card.language === "ja" ? "Japanese" : "",
-      card.setEnglishName,
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const found = await request<{ cards?: PokeInvestSearchCard[] }>(
+    const found = await ask<{ cards?: PokeInvestSearchCard[] }>(
+      "search",
       `search?${new URLSearchParams({ q: query, limit: String(SEARCH_LIMIT) })}`,
-      minIntervalMs,
     );
-    const match = matchPokeInvestCard(card, found?.cards ?? []);
-    if (!match) {
-      return null;
+    // Not an answer, so the card must not be recorded as unlisted.
+    if (spent.search) {
+      throw new Error("Today's PokeInvest searches are used up");
     }
+    return found?.cards ?? [];
+  };
 
-    const prices = await detail<PokeInvestPrices>("prices", match.id);
-    const census = await detail<PokeInvestPopulation>("population", match.id);
-    const psa = readPokeInvestPsa(match, prices, census);
-    return psa.gradedPrices.length || psa.population ? psa : null;
+  /** The set's best-known cards: one request that usually answers for many of ours. */
+  const searchSet = (setQuery: string) => {
+    let found = sets.get(setQuery);
+    if (!found) {
+      found = search(setQuery);
+      sets.set(setQuery, found);
+      found.catch(() => sets.delete(setQuery));
+    }
+    return found;
+  };
+
+  return {
+    async find(card: TcgCard): Promise<PokeInvestSearchCard | null> {
+      if (!card.setEnglishName) {
+        return null;
+      }
+      const setQuery = `${card.language === "ja" ? "Japanese " : ""}${card.setEnglishName}`;
+      const known = await searchSet(setQuery);
+      const inSet = matchPokeInvestCard(card, known);
+      if (inSet) {
+        return inSet;
+      }
+
+      const name = card.language === "en" ? card.name : card.englishName;
+      const number = card.collectorNumber.replace(/^0+(?=\d)/, "");
+      const results = await search([name, setQuery, number].filter(Boolean).join(" "));
+      return matchPokeInvestCard(
+        card,
+        results,
+        !name && isSetNumberingShared(card, printsInSet(card), known),
+      );
+    },
+
+    /** Asks only for the parts that are due, and only while there is an allowance for them. */
+    async collect(match: Pick<PokeInvestMatch, "id">, due: PokeInvestParts): Promise<PokeInvestDetail> {
+      return {
+        census: due.census ? await detail<PokeInvestPopulation>("population", match.id) : null,
+        sales: due.sales
+          ? await detail<PokeInvestSales>("sales", match.id, `?days=${SALES_DAYS}&limit=${SALES_LIMIT}`)
+          : null,
+        prices: due.prices ? await prices(match.id) : null,
+      };
+    },
+
+    /** Whether the remaining allowance can answer for any of these parts. */
+    canCollect(due: PokeInvestParts) {
+      const hasAnswers = !spent.answers && !process.env.POKEINVEST_API_KEY?.trim();
+      return !spent.calls || (due.prices && hasAnswers);
+    },
   };
 }
+
+export type PokeInvestLookup = ReturnType<typeof createPokeInvestLookup>;

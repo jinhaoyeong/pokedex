@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 /**
- * Out-of-band market crawler. Stores raw price, 7-day move, and PSA prices and
- * population per print in data/pokemon-market-snapshots.sqlite, which Dex and
- * card detail read without any network calls.
+ * Out-of-band market crawler. Stores raw price, 7-day move, slab prices,
+ * population and recent sales per print in data/pokemon-market-snapshots.sqlite,
+ * which Dex and card detail read without any network calls.
+ *
+ * Every card gets its PSA 10 price and PSA total. Prices and counts at every
+ * grade and recent sales then go to the biggest movers and most valuable cards
+ * until PokeInvest's daily allowance is used up, so a daily run keeps adding.
+ * `npm run crawl:publish` copies the result to the deployed app's database.
  *
  * Resumable: every card is committed as it finishes, and cards tried within
  * the TTL are skipped. A host that refuses the crawler is left alone and the
@@ -17,7 +22,8 @@
  *   CRAWL_DELAY_MS     default 250  (minimum gap between requests to one host)
  *   CRAWL_LANG         default all  (en | ja | all)
  *   CRAWL_TTL_HOURS    default 20   (just under a day, so a daily run is never early)
- *   POKEINVEST_API_KEY optional     (PSA prices and counts at every grade for more cards)
+ *   CRAWL_DETAIL_MAX   default 0    (cards to collect every grade and sales for; 0 = allowance)
+ *   POKEINVEST_API_KEY optional     (a monthly allowance in place of the daily one)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -27,10 +33,13 @@ import Database from "better-sqlite3";
 
 import {
   createNetworkSources,
+  createSetPrintsReader,
   runMarketCrawl,
+  runSlabDetailCrawl,
   selectCrawlTargets,
 } from "../src/lib/market/market-crawler.server.ts";
 import { openMarketSnapshotDb } from "../src/lib/market/market-snapshot-store.server.ts";
+import { createPokeInvestLookup } from "../src/lib/market/pokeinvest-provider.ts";
 
 // Next loads .env.local for the app only, and the optional API keys live there.
 nextEnv.loadEnvConfig(process.cwd());
@@ -65,6 +74,7 @@ async function main() {
   const concurrency = Math.floor(numberFromEnv("CRAWL_CONCURRENCY", 2, 1));
   const delayMs = numberFromEnv("CRAWL_DELAY_MS", 250);
   const ttlHours = numberFromEnv("CRAWL_TTL_HOURS", 20);
+  const detailMax = Math.floor(numberFromEnv("CRAWL_DETAIL_MAX", 0));
   const language = process.env.CRAWL_LANG?.trim() || "all";
   if (!["en", "ja", "all"].includes(language)) {
     throw new Error(`CRAWL_LANG must be en, ja or all, got "${language}"`);
@@ -76,7 +86,7 @@ async function main() {
   const index = new Database(INDEX_PATH, { readonly: true, fileMustExist: true });
   const db = openMarketSnapshotDb();
   const targets = selectCrawlTargets(index, db, { language, ttlMs: ttlHours * 3_600_000, max });
-  index.close();
+  const pokeInvest = createPokeInvestLookup(delayMs, createSetPrintsReader(index));
   console.log(`[crawl] ${targets.length} card(s) due`);
 
   const stop = new AbortController();
@@ -90,7 +100,7 @@ async function main() {
   const psaErrors = new Set();
   const { done, stoppedBy } = await runMarketCrawl(db, targets, {
     concurrency,
-    sources: createNetworkSources(delayMs),
+    sources: createNetworkSources(delayMs, pokeInvest),
     signal: stop.signal,
     onOutcome(outcome, count) {
       statuses[outcome.status] = (statuses[outcome.status] ?? 0) + 1;
@@ -107,12 +117,23 @@ async function main() {
       }
     },
   });
-  db.close();
-
   console.log(`[crawl] Done: ${done} card(s)`, statuses, "PSA", psaStatuses);
   for (const error of psaErrors) {
     console.log(`[crawl] PSA source: ${error}`);
   }
+
+  const detail = await runSlabDetailCrawl(db, pokeInvest, {
+    max: detailMax,
+    signal: stop.signal,
+    onCard: (slug, got) =>
+      console.log(`[crawl] detail ${slug}: ${Object.keys(got).filter((part) => got[part]).join(", ")}`),
+  });
+  console.log(
+    `[crawl] Slab detail: ${detail.cards} card(s), prices ${detail.prices}, counts ${detail.census}, sales ${detail.sales}` +
+      (detail.stoppedBy ? ` (stopped: ${detail.stoppedBy})` : ""),
+  );
+  index.close();
+  db.close();
   if (stoppedBy) {
     console.log(`[crawl] Stopped early: ${stoppedBy}. Run again to resume.`);
     process.exitCode = 1;

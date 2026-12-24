@@ -38,7 +38,7 @@ export async function GET(
     const memoizedCard =
       memoized.card && typeof memoized.card === "object"
         ? applyImmediateSlabEstimatesToCard(
-            applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(memoized.card as TcgCard)),
+            await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(memoized.card as TcgCard)),
           )
         : undefined;
 
@@ -59,7 +59,7 @@ export async function GET(
 
     if (localCard && !isPokemonTcgPocketPrint(localCard)) {
       const sanitizedCard = applyImmediateSlabEstimatesToCard(
-        applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(localCard)),
+        await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(localCard)),
       );
       return NextResponse.json(
         { card: sanitizedCard, source: "local", degraded: true },
@@ -90,7 +90,7 @@ export async function GET(
   if (card && !isPokemonTcgPocketPrint(card)) {
     const payload = {
       card: applyImmediateSlabEstimatesToCard(
-        applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(card)),
+        await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(card)),
       ),
       source: source ?? (getCardBySlug(slug) ? "local" : "live"),
     };

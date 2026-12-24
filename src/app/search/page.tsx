@@ -47,7 +47,7 @@ export default async function SearchPage({
     page,
     sort,
   })
-    ? (getSnapshotTrendingResponse(language) ?? getStaticTrendingSearchResponse())
+    ? ((await getSnapshotTrendingResponse(language)) ?? getStaticTrendingSearchResponse())
     : null;
   const resultsFallback = (
     <SearchResultsBootFallback

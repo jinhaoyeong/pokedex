@@ -421,7 +421,7 @@ export async function GET(request: Request) {
       officialCardId,
     ]);
     const payload = await applySlabEstimatesToMarketSlice(
-      applySnapshotPsaToGradingMarket(withCollection, { slug: cardSlug, finish }),
+      await applySnapshotPsaToGradingMarket(withCollection, { slug: cardSlug, finish }),
       {
         slug: cardSlug ?? officialCardId ?? undefined,
         name: cardName,
@@ -689,7 +689,7 @@ export async function GET(request: Request) {
 
     const trustedRawUsd = Number(searchParams.get("trustedRawUsd") ?? "");
     payload = (await applySlabEstimatesToMarketSlice(
-      applySnapshotPsaToGradingMarket(payload, { slug: cardSlug, finish }),
+      await applySnapshotPsaToGradingMarket(payload, { slug: cardSlug, finish }),
       {
         slug: cardSlug ?? canonicalIdentity?.officialCardId ?? undefined,
         name: lookupCardName,

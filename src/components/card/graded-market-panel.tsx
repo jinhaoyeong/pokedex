@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { ClientPrice } from "@/components/client-price";
+import { CardMarketOverview } from "@/components/card/card-market-overview";
 import { PokeInvestCredit } from "@/components/pokeinvest-credit";
-import { isPokeInvestSource } from "@/lib/market/pokeinvest-credit";
+import { isPokeInvestSource, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
+import { isPrintCensus, isSlabGrade } from "@/lib/market/slab-tiles";
 import { SearchSelect } from "@/components/search/search-select";
 import { useManagedCardGradingMarket } from "@/components/card/card-grading-market-context";
 import { PriceChart } from "@/components/card/price-chart";
@@ -476,9 +478,11 @@ function coerceSaleString(value: unknown) {
 
 function getSaleListingUrl(sale: SaleRecord) {
   const possibleUrl = (sale as SaleRecord & { url?: unknown }).url;
+  const sourceUrl = coerceSaleString(sale.sourceUrl);
   const targetUrl =
     coerceSaleString(sale.listingUrl) ||
-    coerceSaleString(sale.sourceUrl) ||
+    // PokeInvest's page is about the card, so it must not be offered as the listing.
+    (sourceUrl.startsWith(POKEINVEST_URL) ? "" : sourceUrl) ||
     coerceSaleString(possibleUrl);
 
   if (!targetUrl) {
@@ -703,6 +707,7 @@ export function GradedMarketPanel({
     useState<PopulationGraderFilter>("all");
   const [salesFilter, setSalesFilter] = useState<string>(ALL_SALES_FILTER);
   const [isSalesModalOpen, setIsSalesModalOpen] = useState(false);
+  const [overviewGrade, setOverviewGrade] = useState<string | null>(null);
   const displayCard = sharedMarket?.enrichedCard ?? liveCard;
   const resolvedLoadingFullMarket =
     managedMarket?.isLoadingFullMarket ?? sharedMarket?.isLoadingFull ?? false;
@@ -1044,9 +1049,24 @@ export function GradedMarketPanel({
         ? "Checking"
         : "—";
 
+  /** Counts at each grade are on the tiles above; only rows no single grader owns stay here. */
+  const populationIsOnTiles =
+    isPrintCensus(displayCard.psaPopulation) &&
+    displayCard.psaPopulation.grades.length > 0 &&
+    displayCard.psaPopulation.grades.every((grade) => isSlabGrade(grade.grade));
+
   const openSalesModal = () => {
     requestFullMarket?.();
+    setSalesFilter(overviewGrade ?? ALL_SALES_FILTER);
     setIsSalesModalOpen(true);
+  };
+
+  const chooseOverviewGrade = (grade: string | null) => {
+    setOverviewGrade(grade);
+    if (grade && displayCard.gradedPrices.some((price) => price.grade === grade)) {
+      setSelectedFamily("All");
+      setSelectedGrade(grade);
+    }
   };
 
   if (resolvedLoadingLiveMarket) {
@@ -1055,6 +1075,14 @@ export function GradedMarketPanel({
 
   return (
     <>
+    <CardMarketOverview
+      card={displayCard}
+      sales={allSales}
+      grade={overviewGrade}
+      onSelectGrade={chooseOverviewGrade}
+      onViewAll={openSalesModal}
+      isLoadingSales={resolvedLoadingFullMarket}
+    />
     <div className="mx-grid">
         <section
           id="graded-prices"
@@ -1205,78 +1233,6 @@ export function GradedMarketPanel({
             </dl>
           ) : null}
 
-          <div className="mx-comps-head">
-            <div className="min-w-0">
-              <p className="mx-label">Sold comps</p>
-              <p className="mx-note">
-                {allSales.length
-                  ? `${allSales.length} accepted comp${allSales.length === 1 ? "" : "s"}`
-                  : resolvedLoadingFullMarket
-                    ? "Checking sold listings..."
-                    : sourceFailure?.copy ?? "None available yet"}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={openSalesModal}
-              disabled={resolvedLoadingFullMarket && !allSales.length}
-              className="band-action"
-            >
-              {resolvedLoadingFullMarket && !allSales.length ? "Loading" : "Expand"}
-            </button>
-          </div>
-
-          {visibleSales.length ? (
-            <ul className="mx-comp-list">
-              {visibleSales.map((sale) => (
-                <li
-                  key={`${sale.displayDate}-${sale.title}-${sale.displayPrice ?? UNKNOWN_SOLD_PRICE_LABEL}-${sale.condition}`}
-                  className="mx-comp"
-                >
-                  <p className="mx-comp-title">{sale.title}</p>
-                  {sale.displayPrice == null ? (
-                    <span className="mx-comp-value">{UNKNOWN_SOLD_PRICE_LABEL}</span>
-                  ) : (
-                    <GradePriceValue
-                      value={sale.displayPrice}
-                      className="mx-comp-value"
-                    />
-                  )}
-                  <p className="mx-comp-meta">
-                    {sale.condition} · {sale.displayDate}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          ) : resolvedLoadingFullMarket ? (
-            <div className="mx-block">
-              <p className="mx-note">Checking sold listings...</p>
-            </div>
-          ) : null}
-
-          {(displayCard.activeListings?.length ?? 0) > 0 ? (
-            <div className="mx-block">
-              <p className="mx-label">For sale now</p>
-              <p className="mx-note">Active eBay asks used only to validate estimates. These are not sold comps.</p>
-              <ul className="mx-comp-list">
-                {displayCard.activeListings!.slice(0, 6).map((listing) => (
-                  <li key={`${listing.listingUrl ?? listing.title}-${listing.priceUsd}`} className="mx-comp">
-                    {listing.listingUrl ? (
-                      <a className="mx-comp-title" href={listing.listingUrl} target="_blank" rel="noreferrer">
-                        {listing.title}
-                      </a>
-                    ) : (
-                      <p className="mx-comp-title">{listing.title}</p>
-                    )}
-                    <GradePriceValue value={listing.priceUsd} className="mx-comp-value" />
-                    <p className="mx-comp-meta">
-                      {listing.grade} · {listing.source}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
         </section>
 
         <div className="mx-col">
@@ -1303,7 +1259,7 @@ export function GradedMarketPanel({
                     ? "Japanese population"
                     : "Population"}
               </h2>
-              {populationHasSignal && displayCard.psaPopulation.grades.length ? (
+              {populationHasSignal && displayCard.psaPopulation.grades.length && !populationIsOnTiles ? (
                 <div className="band-tools">
                   <div
                     className="band-seg"
@@ -1403,7 +1359,7 @@ export function GradedMarketPanel({
               </div>
             ) : null}
 
-            {populationHasSignal && filteredPopulationGrades.length ? (
+            {populationIsOnTiles ? null : populationHasSignal && filteredPopulationGrades.length ? (
               <>
                 <div className="mx-pop-grades">
                   {filteredPopulationGrades.map((grade) => (
