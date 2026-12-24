@@ -60,7 +60,8 @@ Connection Name gets past the message too, but the app would not find the addres
 2. It ends with the number of catalog cards and cards with market data. Both
    should be above zero. No market data means `npm run crawl:market` has not run
    on this computer yet.
-3. Live site: the user runs `npm run db:setup -- --copy-url`, pastes the address in
+3. Live site: a push to `redesign/premium-black` deploys it to Production, and only new
+   deployments see a changed variable. Unless Vercel's Storage page is connected, the user first runs `npm run db:setup -- --copy-url`, pastes the address in
    Vercel as `DATABASE_URL` (Settings > Environment Variables) and redeploys the
    branch. Old Supabase variables there can stay; `DATABASE_URL` wins over them.
 4. After each `npm run crawl:market`, `npm run crawl:publish` sends what changed.

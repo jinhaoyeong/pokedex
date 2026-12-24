@@ -250,9 +250,9 @@ async function main() {
   await report(url);
   console.log(`
 Next, for the live site:
-  1. npm run db:setup -- --copy-url
-  2. Paste it in Vercel as DATABASE_URL (Settings > Environment Variables)
-  3. Redeploy
+  - Database connected from Vercel's Storage page: only redeploy
+  - Any other database: npm run db:setup -- --copy-url, paste it in Vercel as
+    DATABASE_URL (Settings > Environment Variables), then redeploy
 
 Restart npm run dev to use the new database on this computer.`);
 }
