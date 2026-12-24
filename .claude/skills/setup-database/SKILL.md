@@ -49,9 +49,10 @@ already has its `DATABASE_URL`, so step 3 below is only a redeploy. Other
 projects in that organization belong to other apps: never use or change them.
 
 If Vercel says the project already has `DATABASE_URL`, an old database is still set. The
-user renames it to `OLD_DATABASE_URL` under Settings > Environment Variables, which keeps
-its value, then connects again. A Connection Name gets past the message too, but the app
-would not find the address.
+user deletes it under Settings > Environment Variables, then connects again. A secret
+cannot be renamed or read back there, so check first that the old address can still be
+had from its own host. Sites already deployed keep the old value until a redeploy. A
+Connection Name gets past the message too, but the app would not find the address.
 
 ## Steps
 
