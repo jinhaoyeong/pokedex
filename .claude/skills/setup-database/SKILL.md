@@ -27,6 +27,17 @@ a `DATABASE_URL`, from any Postgres host, it sets up that database instead.
 - Never delete the old Supabase project. Binders and settings that people saved to
   their accounts are only there until they are copied over.
 
+## Neon accounts made through Vercel
+
+Neon refuses to create projects in an organization that Vercel manages ("organization
+is managed by Vercel"). The command prints the clicks instead: in the Vercel project,
+Storage > Create Database > Neon, Singapore, free plan, named `pokepokedex`, connected
+to the project. Then run the command again: it finds the project by name and fills it.
+Connecting it also sets `DATABASE_URL` for the live site, so step 3 below is only a
+redeploy. If Vercel says `DATABASE_URL` already exists, that is the old Supabase value;
+the user removes it first. Other projects in that organization belong to other apps:
+never use or change them.
+
 ## Steps
 
 1. Run `npm run db:setup` and wait for the user to finish signing in.
@@ -43,7 +54,8 @@ a `DATABASE_URL`, from any Postgres host, it sets up that database instead.
 | Message | What to do |
 |---|---|
 | Neon sign-in did not finish | Run it again and approve access in the browser |
-| Several organizations | `NEON_ORG_ID=<id> npm run db:setup`, with an id from Neon's message |
+| Choose one of these organizations | `NEON_ORG_ID=<id> npm run db:setup`, with an id from the list |
+| The project has another name | `NEON_PROJECT_ID=<id> npm run db:setup` |
 | `ECONNREFUSED`, `ENOTFOUND` or a timeout | The saved address is wrong or that database is down. To start over on Neon, the user removes the `DATABASE_URL` line from `.env.local` and runs it again |
 | `extension "vector" is not available` | That host lacks an extension the app needs (`vector` and `pg_trgm`). Use Neon |
 | `relation ... does not exist` | The tables are missing: run it again |

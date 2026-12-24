@@ -10,7 +10,11 @@
  * steps are skipped and that database is set up instead. The address contains
  * the password, so it goes straight to .env.local and is never printed.
  *
- * NEON_ORG_ID picks the organization when your Neon account has several.
+ * Neon accounts made through Vercel can only create databases in Vercel. The
+ * command then lists the clicks, and finds the new database on its next run.
+ *
+ * NEON_ORG_ID picks the organization when your Neon account has several, and
+ * NEON_PROJECT_ID picks a project that has another name.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -46,11 +50,64 @@ function neon(args, { quiet = false } = {}) {
 function neonJson(args) {
   const { ok, out } = neon([...args, "--output", "json"]);
   if (!ok) {
-    throw new Error(
-      "Neon did not accept that request; its message is above. If your account has several organizations, run: NEON_ORG_ID=<id> npm run db:setup",
-    );
+    throw new Error("Neon did not accept that request; its message is above.");
   }
   return JSON.parse(out);
+}
+
+/** The id of this app's Neon project, creating it when the account allows that. */
+function findOrCreateProject() {
+  const pinnedProject = process.env.NEON_PROJECT_ID?.trim();
+  if (pinnedProject) {
+    return pinnedProject;
+  }
+
+  const listed = neonJson(["orgs", "list"]);
+  const pinnedOrg = process.env.NEON_ORG_ID?.trim();
+  const orgs = (Array.isArray(listed) ? listed : (listed.organizations ?? [])).filter(
+    (org) => !pinnedOrg || org.id === pinnedOrg,
+  );
+  if (!orgs.length) {
+    throw new Error("Your Neon account has no organization to use. Check NEON_ORG_ID if you set it.");
+  }
+
+  for (const org of orgs) {
+    const result = neonJson(["projects", "list", "--org-id", org.id]);
+    const projects = Array.isArray(result) ? result : (result.projects ?? []);
+    const match = projects.find((project) => project.name?.toLowerCase() === PROJECT_NAME);
+    if (match) {
+      step(`Using your existing Neon project "${match.name}"`);
+      return match.id;
+    }
+  }
+
+  const open = orgs.filter((org) => org.managed_by !== "vercel");
+  if (!open.length) {
+    console.log(`
+Your Neon account is managed by Vercel, so the database has to be created there:
+  1. Open your project on vercel.com, then Storage > Create Database > Neon
+  2. Choose Singapore and the free plan, and name it ${PROJECT_NAME}
+  3. Connect it to the project. That also gives the live site its DATABASE_URL`);
+    throw new Error("Once it exists, run npm run db:setup again to fill it.");
+  }
+  if (open.length > 1) {
+    console.log(open.map((org) => `  ${org.id}  ${org.name}`).join("\n"));
+    throw new Error("Choose one of these organizations: NEON_ORG_ID=<id> npm run db:setup");
+  }
+
+  step(`Creating the Neon project "${PROJECT_NAME}" in Singapore`);
+  const created = neonJson([
+    "projects",
+    "create",
+    "--name",
+    PROJECT_NAME,
+    "--region-id",
+    REGION,
+    "--no-secrets",
+    "--org-id",
+    open[0].id,
+  ]);
+  return created.project?.id ?? created.id;
 }
 
 function getNeonAddress() {
@@ -63,31 +120,12 @@ function getNeonAddress() {
     }
   }
 
-  const org = process.env.NEON_ORG_ID?.trim();
-  const inOrg = org ? ["--org-id", org] : [];
-  const listed = neonJson(["projects", "list", ...inOrg]);
-  const projects = Array.isArray(listed) ? listed : (listed.projects ?? []);
-  let id = projects.find((project) => project.name === PROJECT_NAME)?.id;
-  if (id) {
-    step(`Using your existing Neon project "${PROJECT_NAME}"`);
-  } else {
-    step(`Creating the Neon project "${PROJECT_NAME}" in Singapore`);
-    const created = neonJson([
-      "projects",
-      "create",
-      "--name",
-      PROJECT_NAME,
-      "--region-id",
-      REGION,
-      "--no-secrets",
-      ...inOrg,
-    ]);
-    id = created.project?.id ?? created.id;
-  }
-
+  const id = findOrCreateProject();
   const { ok, out } = neon(["connection-string", "--project-id", id, "--pooled"]);
   if (!ok || !URL.canParse(out)) {
-    throw new Error("Neon did not return the database address.");
+    throw new Error(
+      "Neon did not return the database address. Copy DATABASE_URL from the database's page in Neon or Vercel into .env.local, then run npm run db:setup again.",
+    );
   }
   return out;
 }
