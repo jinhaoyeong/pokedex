@@ -14,6 +14,8 @@ export type CardWeekChange = {
   baseline: number;
   percent: number;
   dollar: number;
+  /** Set when the move is against a 7-day average rather than a price 7 days ago. */
+  versusAverage?: boolean;
 };
 
 function positivePrice(value?: number | null) {
@@ -47,6 +49,10 @@ function currentMarketUsd(card: TcgCard) {
 }
 
 function weekBaselineUsd(card: TcgCard, current: number, nowMs: number) {
+  if (card.weekMove !== undefined) {
+    return card.weekMove ? current / (1 + card.weekMove.percent) : current;
+  }
+
   const points = historyPoints(card);
   if (!points.length) {
     return current;
@@ -94,6 +100,14 @@ function recencyBoost(card: TcgCard, nowMs: number) {
  * they are. A $20 SIR that jumped 20% outranks a $6k Charizard that barely moved.
  */
 export function cardTrendingScore(card: TcgCard, nowMs = Date.now()) {
+  const momentum = cardMomentumScore(card, nowMs);
+  return currentMarketUsd(card) < MIN_TRENDING_PRICE_USD
+    ? 0
+    : momentum + recencyBoost(card, nowMs);
+}
+
+/** The 7-day part of {@link cardTrendingScore}: zero for a card that has not moved. */
+export function cardMomentumScore(card: TcgCard, nowMs = Date.now()) {
   const current = currentMarketUsd(card);
   if (current < MIN_TRENDING_PRICE_USD) {
     return 0;
@@ -108,7 +122,7 @@ export function cardTrendingScore(card: TcgCard, nowMs = Date.now()) {
   const dump = Math.max(0, -momentum) * 0.2;
   const scale = Math.log10(current + 10);
 
-  return (upward * 5 + dump) * scale * 100 + recencyBoost(card, nowMs);
+  return (upward * 5 + dump) * scale * 100;
 }
 
 export function rankSearchResultsByTrending(results: SearchResult[], nowMs = Date.now()) {
@@ -146,6 +160,7 @@ export function cardWeekChange(card: TcgCard, nowMs = Date.now()): CardWeekChang
     baseline,
     percent: noisy ? 0 : percent,
     dollar: noisy ? 0 : dollar,
+    versusAverage: card.weekMove?.basis === "cardmarket-7d-average",
   };
 }
 

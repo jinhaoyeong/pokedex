@@ -1,0 +1,492 @@
+import "server-only";
+
+import type Database from "better-sqlite3";
+
+import {
+  isHostCircuitOpen,
+  recordHostFailure,
+  recordHostSuccess,
+  runGovernedHostRequest,
+} from "@/lib/market/host-governor";
+import {
+  buildSnapshotCard,
+  canonicalSnapshotSlug,
+  isSamePrint,
+  quoteFromTcgdexCard,
+  resolveWeekMove,
+  withSnapshotMarket,
+  type CrawlTarget,
+  type SnapshotMarket,
+  type SnapshotPsa,
+} from "@/lib/market/market-snapshot";
+import {
+  readObservations,
+  recordObservation,
+  writeSnapshot,
+  type PsaCrawlStatus,
+  type SnapshotDb,
+  type SnapshotStatus,
+} from "@/lib/market/market-snapshot-store.server";
+import {
+  crawlPriceChartingProductPage,
+  fetchPriceChartingMarketPrice,
+  isPriceChartingApiConfigured,
+} from "@/lib/market/pricecharting-provider";
+import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
+import type { TcgdexCardBrief, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
+import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
+import { TCGDEX_API_BASE_URL } from "@/lib/pokemon-tcg/tcgdex-normalizers";
+import { buildTcgdexSetIdCandidate } from "@/lib/pokemon-tcg/text-and-collector-utils";
+import { CRAWLER_USER_AGENT, PublicPageBlockedError } from "@/lib/public-page-fetch";
+import { cardMomentumScore } from "@/lib/trending";
+import type { GradedPrice, PricePoint, PsaPopulationSnapshot, TcgCard } from "@/types/pokemon";
+
+const TCGDEX_HOST = "api.tcgdex.net";
+const TCGDEX_TIMEOUT_MS = 10_000;
+/** PriceCharting asks for one API call a second; a lookup makes up to two. */
+const PRICECHARTING_MIN_INTERVAL_MS = 2_500;
+const HISTORY_POINTS = 60;
+
+export type PsaLookup = {
+  status: PsaCrawlStatus;
+  error?: string;
+  gradedPrices?: GradedPrice[];
+  population?: PsaPopulationSnapshot | null;
+};
+
+/** Network edges of the crawler, replaceable in tests. */
+export type CrawlSources = {
+  /** Finds the catalog record for this exact print, or null when none agrees. */
+  fetchCatalogCard: (target: CrawlTarget) => Promise<TcgdexCardResponse | null>;
+  fetchPsa: (card: TcgCard) => Promise<PsaLookup>;
+};
+
+export type CrawlOutcome = {
+  slug: string;
+  name: string;
+  status: SnapshotStatus;
+  error?: string;
+  market?: SnapshotMarket;
+  psaStatus?: PsaCrawlStatus;
+};
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function fetchTcgdex<T>(pathname: string, minIntervalMs: number): Promise<T | null> {
+  return runGovernedHostRequest(TCGDEX_HOST, { minIntervalMs, jitterMs: 50 }, async () => {
+    try {
+      const response = await fetch(`${TCGDEX_API_BASE_URL}/${pathname}`, {
+        headers: { "User-Agent": CRAWLER_USER_AGENT },
+        signal: AbortSignal.timeout(TCGDEX_TIMEOUT_MS),
+      });
+      if (response.status === 404) {
+        recordHostSuccess(TCGDEX_HOST);
+        return null;
+      }
+      if (!response.ok) {
+        throw new Error(`TCGdex returned HTTP ${response.status}`);
+      }
+      const body = (await response.json()) as T;
+      recordHostSuccess(TCGDEX_HOST);
+      return body;
+    } catch (error) {
+      recordHostFailure(TCGDEX_HOST, {
+        threshold: 5,
+        cooldownMs: 5 * 60_000,
+        openImmediately: /HTTP (401|403|429)/.test(errorMessage(error)),
+      });
+      throw error;
+    }
+  });
+}
+
+function onlyPsa(input: {
+  gradedPrices: GradedPrice[];
+  population: PsaPopulationSnapshot | null;
+}): Pick<PsaLookup, "status" | "gradedPrices" | "population"> {
+  const gradedPrices = input.gradedPrices.filter((price) => price.service === "PSA");
+  const grades = (input.population?.grades ?? []).filter((grade) => grade.service === "PSA");
+  const population =
+    input.population && grades.length
+      ? {
+          ...input.population,
+          grades,
+          service: "PSA" as const,
+          totalCertified: grades.reduce((sum, grade) => sum + grade.count, 0),
+        }
+      : null;
+  return {
+    status: gradedPrices.length || population ? "ok" : "no_match",
+    gradedPrices,
+    population,
+  };
+}
+
+/**
+ * PSA prices and population from PriceCharting: the official API when a token
+ * is configured, otherwise its public product page.
+ */
+async function fetchPsaFromPriceCharting(card: TcgCard, minIntervalMs: number): Promise<PsaLookup> {
+  if (card.language !== "en" && !card.englishName) {
+    return { status: "no_match", error: "No English name to match this print safely" };
+  }
+
+  const identity = {
+    language: card.language,
+    name: card.name,
+    englishName: card.englishName,
+    setName: card.setName,
+    setEnglishName: card.setEnglishName,
+    setCode: card.setCode,
+    collectorNumber: card.collectorNumber,
+    setPrintedTotal: card.setPrintedTotal,
+    setTotal: card.setTotal,
+    rarity: card.rarity,
+    finish: card.finish,
+  };
+  const intervalMs = Math.max(minIntervalMs, PRICECHARTING_MIN_INTERVAL_MS);
+
+  try {
+    const found = isPriceChartingApiConfigured()
+      ? await runGovernedHostRequest("pricecharting-api", { minIntervalMs: intervalMs }, () =>
+          fetchPriceChartingMarketPrice(identity, undefined, { allowPublicHtml: false }),
+        )
+      : await crawlPriceChartingProductPage(identity, { minIntervalMs: intervalMs });
+    return found ? onlyPsa(found) : { status: "no_match" };
+  } catch (error) {
+    return {
+      status: error instanceof PublicPageBlockedError ? "blocked" : "error",
+      error: errorMessage(error),
+    };
+  }
+}
+
+/** Sets whose TCGdex id cannot be derived from the Pokemon TCG API id. */
+const TCGDEX_SET_IDS: Record<string, string> = {
+  base6: "lc",
+  bp: "bog",
+  cel25c: "cel25cc",
+  fut20: "fut2020",
+  hsp: "hgssp",
+  mcd11: "2011bw",
+  mcd12: "2012bw",
+  mcd14: "2014xy",
+  mcd15: "2015xy",
+  mcd16: "2016xy",
+  mcd17: "2017sm",
+  mcd18: "2018sm",
+  mcd19: "2019sm",
+  mcd21: "2021swsh",
+  mcd22: "2022swsh",
+  pgo: "swsh10.5",
+  rsv10pt5: "sv10.5w",
+  tk1a: "tk-ex-latia",
+  tk1b: "tk-ex-latio",
+  tk2a: "tk-ex-p",
+  tk2b: "tk-ex-m",
+  zsv10pt5: "sv10.5b",
+};
+
+/**
+ * TCGdex pads some set ids (`sv08`), dots others (`swsh4.5sv`) and leaves the
+ * rest alone (`base1`), so every guess is checked against its real set list.
+ */
+export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>): string | null {
+  const id = setId.trim().toLowerCase();
+  const candidates = [
+    TCGDEX_SET_IDS[id],
+    id,
+    buildTcgdexSetIdCandidate(id),
+    id.replace(/pt5/, ".5"),
+    id.replace(/^([a-z]+\d)5(?=[a-z]*$)/, "$1.5"),
+  ];
+  return candidates.find((candidate) => candidate && knownIds.has(candidate)) ?? null;
+}
+
+export function createNetworkSources(minIntervalMs: number): CrawlSources {
+  const setBriefs = new Map<string, Promise<TcgdexCardBrief[]>>();
+  let englishSetIds: Promise<Set<string>> | null = null;
+
+  const loadEnglishSetIds = () => {
+    if (!englishSetIds) {
+      englishSetIds = fetchTcgdex<Array<{ id: string }>>("en/sets", minIntervalMs).then((sets) => {
+        if (!sets?.length) {
+          throw new Error("TCGdex returned no English set list");
+        }
+        return new Set(sets.map((set) => set.id));
+      });
+      englishSetIds.catch(() => {
+        englishSetIds = null;
+      });
+    }
+    return englishSetIds;
+  };
+
+  // The two catalogs number cards differently, so the English record is found
+  // through its set list by number and name instead of by guessing its id.
+  const englishBriefs = (setId: string) => {
+    const known = setBriefs.get(setId);
+    if (known) {
+      return known;
+    }
+    const loading = loadEnglishSetIds().then(async (knownIds) => {
+      const id = resolveTcgdexSetId(setId, knownIds);
+      const set = id
+        ? await fetchTcgdex<{ cards?: TcgdexCardBrief[] }>(
+            `en/sets/${encodeURIComponent(id)}`,
+            minIntervalMs,
+          )
+        : null;
+      return set?.cards ?? [];
+    });
+    setBriefs.set(setId, loading);
+    // A failed set list must be retried by the next card, not remembered as empty.
+    loading.catch(() => setBriefs.delete(setId));
+    return loading;
+  };
+
+  return {
+    async fetchCatalogCard(target) {
+      const id =
+        target.language === "en"
+          ? (await englishBriefs(target.setId)).find((brief) => isSamePrint(target, brief))?.id
+          : target.cardId;
+      const card = id
+        ? await fetchTcgdex<TcgdexCardResponse>(
+            `${target.language}/cards/${encodeURIComponent(id)}`,
+            minIntervalMs,
+          )
+        : null;
+      return card && isSamePrint(target, card) ? card : null;
+    },
+    fetchPsa: (card) => fetchPsaFromPriceCharting(card, minIntervalMs),
+  };
+}
+
+function observedHistory(db: SnapshotDb, slug: string, source: string): PricePoint[] {
+  return readObservations(db, slug)
+    .filter((point) => point.source === source)
+    .slice(-HISTORY_POINTS)
+    .map((point) => ({
+      date: point.observedOn,
+      value: point.priceUsd,
+      pointType: "guide-snapshot" as const,
+    }));
+}
+
+/** Crawls one print and commits the result. Never throws for a source failure. */
+export async function crawlCard(
+  db: SnapshotDb,
+  target: CrawlTarget,
+  sources: CrawlSources,
+  nowMs = Date.now(),
+): Promise<CrawlOutcome> {
+  const slug = canonicalSnapshotSlug(target.language, target.cardId);
+  const base = {
+    slug,
+    language: target.language,
+    attemptedAt: new Date(nowMs).toISOString(),
+  };
+  const finish = (status: SnapshotStatus, error?: string): CrawlOutcome => {
+    writeSnapshot(db, { ...base, status, error });
+    return { slug, name: target.name, status, error };
+  };
+
+  let catalog: TcgdexCardResponse | null;
+  try {
+    catalog = await sources.fetchCatalogCard(target);
+  } catch (error) {
+    return finish("error", errorMessage(error));
+  }
+
+  if (!catalog) {
+    return finish("pending", "No catalog record agreed on both number and name");
+  }
+
+  const card = buildSnapshotCard({
+    target,
+    catalog,
+    englishName:
+      target.language === "ja" ? resolveJapanesePrintedNameToEnglishSync(target.name) : undefined,
+  });
+  const quote = card.finish ? quoteFromTcgdexCard(catalog, card.finish, nowMs) : null;
+  if (!quote) {
+    return finish("unpriced", "No marketplace published a recent price for this finish");
+  }
+
+  recordObservation(db, slug, {
+    observedOn: quote.asOf.slice(0, 10),
+    source: quote.source,
+    priceUsd: quote.priceUsd,
+  });
+  const market: SnapshotMarket = {
+    finish: quote.finish,
+    priceUsd: quote.priceUsd,
+    source: quote.source,
+    asOf: quote.asOf,
+    weekMove: resolveWeekMove(quote, readObservations(db, slug)),
+    priceHistory: observedHistory(db, slug, quote.source),
+  };
+
+  const lookup = await sources.fetchPsa(card);
+  const psa: SnapshotPsa | undefined =
+    lookup.status === "ok"
+      ? {
+          gradedPrices: lookup.gradedPrices ?? [],
+          population: lookup.population ?? null,
+          fetchedAt: base.attemptedAt,
+        }
+      : undefined;
+
+  writeSnapshot(db, {
+    ...base,
+    catalogSlug: catalog.id ? canonicalSnapshotSlug(target.language, catalog.id) : undefined,
+    status: "ok",
+    card,
+    market,
+    momentumScore: cardMomentumScore(withSnapshotMarket(card, market), nowMs),
+    psaStatus: lookup.status,
+    psaError: lookup.error,
+    psa,
+  });
+  return { slug, name: target.name, status: "ok", market, psaStatus: lookup.status, error: lookup.error };
+}
+
+type IndexRow = {
+  slug: string;
+  card_id: string;
+  language_code: string;
+  set_id: string;
+  collector_number: string;
+  printed_total: number | null;
+  name: string;
+  rarity: string | null;
+  supertype: string | null;
+  image_url: string | null;
+  release_year: number | null;
+};
+
+const CHASE_RARITIES = [
+  "Special Illustration Rare",
+  "Illustration Rare",
+  "Hyper Rare",
+  "Mega Hyper Rare",
+  "Rare Secret",
+  "Rare Rainbow",
+  "Rare Ultra",
+  "Ultra Rare",
+  "Rare Holo Star",
+  "Rare Shining",
+  "Rare Shiny GX",
+  "Shiny Ultra Rare",
+  "Amazing Rare",
+  "Trainer Gallery Rare Holo",
+];
+
+/**
+ * Prints due for a crawl. Chase cards and secret rares come first, newest sets
+ * first, with English and Japanese interleaved, so a small daily run keeps the
+ * same movers current and a larger one works outwards from them.
+ */
+export function selectCrawlTargets(
+  index: InstanceType<typeof Database>,
+  db: SnapshotDb,
+  options: { language: "en" | "ja" | "all"; ttlMs: number; max: number; nowMs?: number },
+): CrawlTarget[] {
+  const cutoff = new Date((options.nowMs ?? Date.now()) - options.ttlMs).toISOString();
+  const recent = new Set(
+    (
+      db
+        .prepare("SELECT slug FROM market_snapshots WHERE status != 'error' AND attempted_at >= ?")
+        .all(cutoff) as Array<{ slug: string }>
+    ).map((row) => row.slug),
+  );
+  const rows = index
+    .prepare(
+      `WITH ranked AS (
+         SELECT *,
+           CASE
+             WHEN rarity IN (${CHASE_RARITIES.map(() => "?").join(",")}) THEN 0
+             WHEN printed_total > 0 AND CAST(collector_number AS INTEGER) > printed_total THEN 0
+             WHEN rarity LIKE '%Holo%' OR rarity = 'Double Rare' THEN 1
+             ELSE 2
+           END AS tier
+         FROM cards_index
+         WHERE language_code IN ('en', 'ja') AND (? = 'all' OR language_code = ?)
+       )
+       SELECT * FROM (
+         SELECT *, ROW_NUMBER() OVER (
+           PARTITION BY language_code ORDER BY tier, release_year DESC, slug
+         ) AS position FROM ranked
+       ) ORDER BY position, language_code`,
+    )
+    .iterate(...CHASE_RARITIES, options.language, options.language) as IterableIterator<IndexRow>;
+
+  const targets: CrawlTarget[] = [];
+  for (const row of rows) {
+    const language = row.language_code as CrawlTarget["language"];
+    const slug = canonicalSnapshotSlug(language, row.card_id);
+    if (
+      recent.has(slug) ||
+      // Synthetic ids for pokemon-card.com records have no TCGdex counterpart.
+      row.card_id.startsWith("official-") ||
+      isPokemonTcgPocketPrint({ id: row.card_id, slug })
+    ) {
+      continue;
+    }
+    targets.push({
+      slug,
+      cardId: row.card_id,
+      language,
+      setId: row.set_id,
+      collectorNumber: row.collector_number,
+      printedTotal: row.printed_total,
+      name: row.name,
+      rarity: row.rarity || null,
+      supertype: row.supertype || null,
+      imageUrl: row.image_url || null,
+      releaseYear: row.release_year,
+    });
+    if (options.max > 0 && targets.length >= options.max) {
+      break;
+    }
+  }
+  return targets;
+}
+
+/** Works through the queue, committing each card, so a stopped run resumes where it left off. */
+export async function runMarketCrawl(
+  db: SnapshotDb,
+  targets: CrawlTarget[],
+  options: {
+    concurrency: number;
+    sources: CrawlSources;
+    signal?: AbortSignal;
+    onOutcome?: (outcome: CrawlOutcome, done: number) => void;
+  },
+) {
+  let next = 0;
+  let done = 0;
+  let stoppedBy: string | null = null;
+
+  const worker = async () => {
+    while (next < targets.length && !options.signal?.aborted) {
+      // Raw prices all come from TCGdex. Without it the rest of the queue would
+      // only collect errors, so leave those cards for the next run.
+      if (isHostCircuitOpen(TCGDEX_HOST)) {
+        stoppedBy = `${TCGDEX_HOST} is refusing or failing requests`;
+        return;
+      }
+      const target = targets[next];
+      next += 1;
+      const outcome = await crawlCard(db, target, options.sources);
+      done += 1;
+      options.onOutcome?.(outcome, done);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.max(1, options.concurrency) }, worker));
+  return { done, stoppedBy: options.signal?.aborted ? "interrupted" : stoppedBy };
+}

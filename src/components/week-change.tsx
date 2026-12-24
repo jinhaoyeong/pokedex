@@ -14,8 +14,15 @@ export function WeekChange({ card }: { card: TcgCard }) {
   const direction = change.percent > 0 ? "up" : "down";
 
   return (
-    <span className={`week-change week-change--${direction}`}>
-      {label} 7d
+    <span
+      className={`week-change week-change--${direction}`}
+      title={
+        change.versusAverage
+          ? "Cardmarket trend price against its own 7-day average"
+          : "Price change over the last 7 days"
+      }
+    >
+      {label} {change.versusAverage ? "vs 7d avg" : "7d"}
     </span>
   );
 }

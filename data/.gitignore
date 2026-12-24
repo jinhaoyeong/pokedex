@@ -1,6 +1,7 @@
 *.sqlite-shm
 *.sqlite-wal
 *.sqlite
+*.sqlite.building
 !pokemon-names.sqlite
 !pokemon-sets.sqlite
 !scan-visual-index.sqlite

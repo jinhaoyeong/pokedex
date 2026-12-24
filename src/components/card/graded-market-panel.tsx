@@ -424,7 +424,10 @@ function getEvidenceLabel(price: GradedPrice) {
   }
 
   if (price.grade === "Ungraded") {
-    return price.evidenceType === "catalog" ? "TCGPlayer NM catalog" : "Sold / guide";
+    if (price.evidenceType !== "catalog") {
+      return "Sold / guide";
+    }
+    return /cardmarket/i.test(price.source ?? "") ? "Cardmarket catalog" : "TCGPlayer NM catalog";
   }
 
   return "Reference estimate";

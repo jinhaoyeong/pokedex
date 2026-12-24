@@ -18,9 +18,11 @@ import { fetchMarketJson, MarketHttpError } from "@/lib/market/http-client";
 import { classifySoldCompJunk, filterJunkSoldComps } from "@/lib/market/sold-comp-hygiene";
 import { hasPricedMarketPayload } from "@/lib/price/priced-payload";
 import {
+  fetchPublicPageDirect,
   fetchPublicPageText,
   isPublicPageCircuitOpen,
   isPublicPageTransportBanError,
+  PublicPageNotFoundError,
 } from "@/lib/public-page-fetch";
 import {
   productUrlMatchesFinish,
@@ -1156,6 +1158,41 @@ async function fetchPriceChartingPublicPage(
   }
 
   return null;
+}
+
+/**
+ * One polite product-page read for the market crawler. Returns null when the
+ * page is missing or describes a different print; a refusal is thrown so the
+ * crawler can record it.
+ */
+export async function crawlPriceChartingProductPage(
+  input: MarketCardIdentityInput,
+  options: { minIntervalMs: number; signal?: AbortSignal },
+): Promise<{ gradedPrices: GradedPrice[]; population: PsaPopulationSnapshot | null } | null> {
+  const identity = buildMarketCardIdentity(input);
+  const url = publicPageUrl(identity);
+  if (!url) {
+    return null;
+  }
+
+  let html: string;
+  try {
+    html = await fetchPublicPageDirect(url, options);
+  } catch (error) {
+    if (error instanceof PublicPageNotFoundError) {
+      return null;
+    }
+    throw error;
+  }
+
+  if (isPriceChartingSearchResultsHtml(html) || !publicPageMatchesIdentity(identity, html)) {
+    return null;
+  }
+
+  return {
+    gradedPrices: parsePublicPrices(html, url),
+    population: parsePriceChartingEmbeddedPopulation(html, url),
+  };
 }
 
 function firstMatchingProduct(

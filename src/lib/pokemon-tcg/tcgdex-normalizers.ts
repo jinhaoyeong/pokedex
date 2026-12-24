@@ -137,6 +137,13 @@ export function tcgdexApiLanguageFallbacks(language: CardLanguageCode): CardLang
   return [primary];
 }
 
+/** TCGdex writes `me02-098` from Sword & Shield 9 onwards, but `swsh7-98` before it. */
+function tcgdexCardNumber(tcgdexSetId: string, cardPart: string) {
+  return /^(?:sv|me|swsh(?:9|1\d))/.test(tcgdexSetId) && /^\d{1,2}$/.test(cardPart)
+    ? cardPart.padStart(3, "0")
+    : cardPart;
+}
+
 export function buildEnglishCardIdCandidates(id: string) {
   const candidates = new Set<string>([id]);
   const separator = id.lastIndexOf("-");
@@ -150,6 +157,7 @@ export function buildEnglishCardIdCandidates(id: string) {
   const tcgdxSetPart = buildTcgdexSetIdCandidate(setPart);
 
   candidates.add(`${tcgdxSetPart}-${cardPart}`);
+  candidates.add(`${tcgdxSetPart}-${tcgdexCardNumber(tcgdxSetPart, cardPart)}`);
 
   for (const [englishSetId, tcgdxSetId] of Object.entries(LOCALIZED_SET_ID_ALIASES.en ?? {})) {
     if (
@@ -176,7 +184,8 @@ export function preferTcgdexCardLookupId(id: string) {
   const setPart = id.slice(0, separator);
   const cardPart = id.slice(separator + 1);
 
-  return `${buildTcgdexSetIdCandidate(setPart)}-${cardPart}`;
+  const tcgdexSetPart = buildTcgdexSetIdCandidate(setPart);
+  return `${tcgdexSetPart}-${tcgdexCardNumber(tcgdexSetPart, cardPart)}`;
 }
 
 export function buildLocalizedSetIdCandidates(

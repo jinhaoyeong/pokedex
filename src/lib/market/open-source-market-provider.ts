@@ -53,12 +53,8 @@ type TcgdexCard = {
       avg7?: number | null;
       avg30?: number | null;
     } | null;
-    tcgplayer?: {
-      market?: number | null;
-      mid?: number | null;
-      holofoil?: { market?: number | null; mid?: number | null } | null;
-      "reverse-holofoil"?: { market?: number | null; mid?: number | null } | null;
-    } | null;
+    /** One bucket per finish (`holofoil`, `reverse-holofoil`, `normal`). */
+    tcgplayer?: Record<string, { marketPrice?: number | null; midPrice?: number | null } | null> | null;
   } | null;
 };
 
@@ -126,15 +122,9 @@ function tcgdexBestUsd(card: TcgdexCard | null | undefined, finish?: MarketCardI
   }
 
   const pricing = card?.pricing;
-  const tcgplayerUsd =
-    pricing?.tcgplayer?.market ??
-    pricing?.tcgplayer?.holofoil?.market ??
-    pricing?.tcgplayer?.["reverse-holofoil"]?.market ??
-    pricing?.tcgplayer?.mid ??
-    pricing?.tcgplayer?.holofoil?.mid ??
-    0;
+  const tcgplayerUsd = selectFinishMarketUsd(pricing?.tcgplayer, finish);
 
-  if (tcgplayerUsd && tcgplayerUsd > 0) {
+  if (tcgplayerUsd > 0) {
     return positiveUsd(tcgplayerUsd);
   }
 

@@ -24,6 +24,7 @@ See `package.json` scripts:
 - **Seed cards index:** `npm run db:seed:cards-index` (EN/JP card identities, 1998–2026 sets → `pokemon-cards-index.sqlite`)
 - **Seed all local DBs:** `npm run db:seed:all` (names + sets + cards index)
 - **Export learned cards:** `npm run db:export:cards-cache` (writes high-trust cards from `pokemon-cards-cache.sqlite` into `data/pokemon-cards-seed.json` for new deploys)
+- **Crawl market snapshots:** `npm run crawl:market` (needs the cards index; stores raw price, 7-day move and PSA data in the gitignored `data/pokemon-market-snapshots.sqlite`). Defaults to 50 cards; `CRAWL_MAX=0` walks the full catalog. Safe to interrupt and rerun. Knobs: `CRAWL_MAX`, `CRAWL_CONCURRENCY`, `CRAWL_DELAY_MS`, `CRAWL_LANG` (`all`/`en`/`ja`), `CRAWL_TTL_HOURS`
 - **Dev:** `npm run dev`
 - **Lint:** `npm run lint`
 - **Typecheck:** `npm run typecheck`
@@ -60,6 +61,7 @@ Keep context usage low and avoid carrying stale history across tasks.
 - First request to `/search` or card pages may be slow while external APIs respond.
 - Portfolio/binder state on `/portfolio` is stored in **browser localStorage**; persistence is per-browser session, not server-side.
 - **Cloud vault (optional):** `/portfolio/vault` + `/api/portfolio` provide server-side portfolios backed by Supabase Postgres (Drizzle ORM, schema in `src/db/schema.ts`, migrations in `drizzle/`) and Clerk auth (`src/proxy.ts`). Requires `DATABASE_URL`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`; without them the app runs exactly as before and the vault shows a setup notice. Apply schema with `npm run db:migrate` (or `db:push`) so `market_observations` can store first-party binder/vault reports and `market_estimate_diagnostics` can store withheld/widened estimate reviews. The auth proxy matcher never touches the existing public APIs.
+- **Market snapshots:** the empty Dex landing ranks cards by the 7-day move stored by `npm run crawl:market`; search tiles and card detail read the same rows with no network calls, and everything behaves as before when the database is missing. Raw prices come from TCGdex, because the Pokemon TCG API's prices stopped updating. A 7-day move is measured inside one marketplace: our own week-old price once a week of crawls exists, until then Cardmarket's 1-day average against its 7-day average, withheld when its `trend` disagrees on direction (`trend` alone lags and shows falling cards as gainers). The crawler identifies itself, never uses the reader proxy, and stops asking a host that refuses it; estimates are never stored.
 - **Learning cache:** successful searches and card views write through to `data/pokemon-cards-cache.sqlite` (query→card affinity, trust scores, user corrections). Optional `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` sync learned cards across serverless instances.
 
 ### Smoke test path

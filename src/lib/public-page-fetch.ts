@@ -85,7 +85,7 @@ const PRICECHARTING_HOST_MIN_INTERVAL_MS = Number(
   process.env.PUBLIC_PAGE_PRICECHARTING_INTERVAL_MS ?? "250",
 );
 
-class PublicPageBlockedError extends Error {
+export class PublicPageBlockedError extends Error {
   readonly status: number;
 
   constructor(status: number, message: string) {
@@ -104,7 +104,7 @@ class PublicPageRateLimitedError extends Error {
   }
 }
 
-class PublicPageNotFoundError extends Error {
+export class PublicPageNotFoundError extends Error {
   readonly status = 404;
 
   constructor(message: string) {
@@ -480,6 +480,59 @@ export async function fetchPublicPageText(
     logPublicPageFailure(url, host, error);
     throw error;
   }
+}
+
+export const CRAWLER_USER_AGENT = "PokePokedexCrawler/1.0";
+
+/**
+ * Fetch for the out-of-band crawler. It identifies itself, paces each host, and
+ * takes a refusal as final: a 401/403/429 or challenge page opens the host's
+ * circuit, and unlike {@link fetchPublicPageText} it never retries through the
+ * reader proxy.
+ */
+export async function fetchPublicPageDirect(
+  url: string,
+  options: { minIntervalMs: number; signal?: AbortSignal },
+) {
+  const host = hostOf(url);
+  const circuitMessage = `Skipping ${host}: it refused the crawler, cooling down`;
+  if (isHostCircuitOpen(host)) {
+    throw new PublicPageBlockedError(403, circuitMessage);
+  }
+
+  return runGovernedHostRequest(
+    host,
+    { minIntervalMs: options.minIntervalMs, jitterMs: HOST_JITTER_MS, signal: options.signal, circuitMessage },
+    async () => {
+      const response = await fetch(url, {
+        headers: { Accept: "text/html", "User-Agent": CRAWLER_USER_AGENT },
+        signal: abortSignalWithTimeout(pageTimeoutMsForHost(host), options.signal),
+      });
+      const text = await response.text();
+      const refused = [401, 403, 429].includes(response.status) || isLikelyBotWallHtml(text);
+
+      if (refused) {
+        recordGovernedHostFailure(host, {
+          threshold: 1,
+          cooldownMs: CIRCUIT_BLOCK_COOLDOWN_MS,
+          openImmediately: true,
+        });
+        throw new PublicPageBlockedError(
+          response.status,
+          `${host} refused the crawler (HTTP ${response.status})`,
+        );
+      }
+      if (response.status === 404) {
+        throw new PublicPageNotFoundError(`${host} has no page at ${url}`);
+      }
+      if (!response.ok) {
+        throw new Error(`${host} returned HTTP ${response.status}`);
+      }
+
+      recordHostSuccess(host);
+      return text;
+    },
+  );
 }
 
 async function fetchPublicPageTextUncached(

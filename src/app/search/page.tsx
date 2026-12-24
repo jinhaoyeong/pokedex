@@ -14,6 +14,7 @@ import {
   SearchResultsSection,
 } from "@/components/search/search-results-section";
 import { getStaticMarketPool, getStaticTrendingSearchResponse } from "@/lib/preview-cards";
+import { getSnapshotTrendingResponse } from "@/lib/market/market-snapshot-overlay.server";
 import { CARD_LANGUAGE_FILTERS } from "@/lib/search-constants";
 import { shouldCommitStaticDexLanding } from "@/lib/search-landing-fallback";
 
@@ -46,7 +47,7 @@ export default async function SearchPage({
     page,
     sort,
   })
-    ? getStaticTrendingSearchResponse()
+    ? (getSnapshotTrendingResponse(language) ?? getStaticTrendingSearchResponse())
     : null;
   const resultsFallback = (
     <SearchResultsBootFallback

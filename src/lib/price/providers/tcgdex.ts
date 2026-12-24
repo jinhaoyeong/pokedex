@@ -1,5 +1,11 @@
-import { catalogProviderCardId, isFirstEditionFinish, parseCardFinishId } from "@/lib/card-finish";
+import {
+  catalogProviderCardId,
+  isFirstEditionFinish,
+  parseCardFinishId,
+  selectFinishMarketUsd,
+} from "@/lib/card-finish";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
+import type { CardFinishId } from "@/types/pokemon";
 import type { PriceProvider, PriceQuery, ProviderPriceResult } from "../types";
 import { EUR_TO_USD, fetchJsonWithTimeout, nowIso, providerCardId } from "./shared";
 
@@ -19,13 +25,8 @@ type TcgdexPricing = {
     avg30?: number | null;
     low?: number | null;
   } | null;
-  tcgplayer?: {
-    market?: number | null;
-    mid?: number | null;
-    low?: number | null;
-    holofoil?: { market?: number | null; mid?: number | null } | null;
-    "reverse-holofoil"?: { market?: number | null; mid?: number | null } | null;
-  } | null;
+  /** One bucket per finish (`holofoil`, `reverse-holofoil`, `normal`). */
+  tcgplayer?: Record<string, { marketPrice?: number | null; midPrice?: number | null } | null> | null;
 };
 
 type TcgdexCard = { name?: string; pricing?: TcgdexPricing | null };
@@ -39,20 +40,16 @@ function tcgdexLanguage(language: string): string {
   return lang || "en";
 }
 
-function bestUsd(pricing: TcgdexPricing | null | undefined): number {
+export function bestTcgdexUsd(
+  pricing: TcgdexPricing | null | undefined,
+  finish?: CardFinishId | null,
+): number {
   if (!pricing) {
     return 0;
   }
 
-  const tp = pricing.tcgplayer;
-  const tcgplayerUsd =
-    tp?.market ??
-    tp?.holofoil?.market ??
-    tp?.["reverse-holofoil"]?.market ??
-    tp?.mid ??
-    tp?.holofoil?.mid ??
-    0;
-  if (tcgplayerUsd && tcgplayerUsd > 0) {
+  const tcgplayerUsd = selectFinishMarketUsd(pricing.tcgplayer, finish);
+  if (tcgplayerUsd > 0) {
     return tcgplayerUsd;
   }
 
@@ -93,7 +90,7 @@ export const tcgdexProvider: PriceProvider = {
       { signal, timeoutMs: 8_000 },
     );
 
-    const ungradedUsd = bestUsd(card?.pricing);
+    const ungradedUsd = bestTcgdexUsd(card?.pricing, parseCardFinishId(query.finish));
     if (!(ungradedUsd > 0)) {
       return null;
     }

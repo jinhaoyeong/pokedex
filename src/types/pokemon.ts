@@ -221,6 +221,18 @@ export interface PricePoint {
   pointType?: MarketHistoryPointType;
 }
 
+/**
+ * A 7-day move measured inside one marketplace. `observed` compares two prices
+ * we recorded ourselves; `cardmarket-7d-average` compares Cardmarket's trend
+ * with its own 7-day average until a week of observations exists.
+ */
+export interface CardWeekMove {
+  /** Signed fraction: 0.12 is +12%. */
+  percent: number;
+  basis: "observed" | "cardmarket-7d-average";
+  asOf: string;
+}
+
 export interface GradedPrice {
   grade: GradeLabel;
   value: number;
@@ -383,6 +395,12 @@ export interface TcgCard {
   populationBreakdown?: PopulationBreakdown;
   portfolioDefaultQuantity: number;
   priceHistory: PricePoint[];
+  /**
+   * Measured 7-day move from the market snapshot store. When set it replaces
+   * the move inferred from priceHistory; null means it was checked and no
+   * trustworthy move exists.
+   */
+  weekMove?: CardWeekMove | null;
   marketHistory?: MarketHistorySummary;
   marketHistoryStatus?: MarketHistoryStatus;
   historyUnavailable?: boolean;

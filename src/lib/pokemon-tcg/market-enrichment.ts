@@ -618,6 +618,11 @@ function comparePendingPriceBottom(leftPrice: number, rightPrice: number) {
 }
 
 function searchPriceChange(card: TcgCard) {
+  if (card.weekMove !== undefined) {
+    const { percent } = card.weekMove ?? { percent: 0 };
+    return card.marketPriceUsd - card.marketPriceUsd / (1 + percent);
+  }
+
   const values = card.priceHistory
     .map((point) => point.value)
     .filter((value) => Number.isFinite(value) && value > 0);

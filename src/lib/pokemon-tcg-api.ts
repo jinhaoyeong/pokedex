@@ -96,6 +96,10 @@ import {
   shouldReplaceWithStaticTrending,
 } from "@/lib/search-landing-fallback";
 import { getStaticTrendingSearchResponse } from "@/lib/static-trending";
+import {
+  getSnapshotTrendingResponse,
+  overlaySnapshotPrices,
+} from "@/lib/market/market-snapshot-overlay.server";
 import { hydrateJapaneseTcgdexListPrices } from "@/lib/price/japanese-list-price.server";
 import {
   inferEnglishNameFromTcgdexLocalizedName,
@@ -8917,12 +8921,38 @@ function hydrateSearchFinishPrices(
   });
 }
 
+/**
+ * Stored snapshots are read on the way out, after every cache, so a crawl shows
+ * up at once instead of waiting for cached result pages to expire. The live
+ * chase-catalog ranking still serves the landing until a crawl has run.
+ */
 export async function searchLiveCards(
   query: string,
   setFilter?: string,
   page = 1,
   language: CardLanguageFilter = "all",
   sort: SearchSortOption = DEFAULT_SEARCH_SORT,
+): Promise<LiveSearchResponse> {
+  if (!query.trim() && !setFilter?.trim() && sort === "relevance") {
+    const stored = getSnapshotTrendingResponse(language, page);
+    if (stored) {
+      return stored;
+    }
+  }
+
+  const response = await searchCachedOrLiveCards(query, setFilter, page, language, sort);
+  const results = overlaySnapshotPrices(response.results);
+  return results === response.results
+    ? response
+    : { ...response, results: applySearchResultSort(results, sort) };
+}
+
+async function searchCachedOrLiveCards(
+  query: string,
+  setFilter: string | undefined,
+  page: number,
+  language: CardLanguageFilter,
+  sort: SearchSortOption,
 ): Promise<LiveSearchResponse> {
   const startedAt = Date.now();
   const cacheKey = makePricedSearchCacheKey(query, setFilter, page, language, sort);

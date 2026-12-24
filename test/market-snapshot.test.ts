@@ -1,0 +1,466 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after, beforeEach } from "node:test";
+
+import Database from "better-sqlite3";
+
+import {
+  isSamePrint,
+  quoteFromTcgdexCard,
+  resolveWeekMove,
+  type CrawlTarget,
+} from "../src/lib/market/market-snapshot";
+import {
+  crawlCard,
+  resolveTcgdexSetId,
+  runMarketCrawl,
+  selectCrawlTargets,
+  type CrawlSources,
+} from "../src/lib/market/market-crawler.server";
+import {
+  applyMarketSnapshotToCard,
+  getSnapshotTrendingResponse,
+  overlaySnapshotPrices,
+} from "../src/lib/market/market-snapshot-overlay.server";
+import {
+  openMarketSnapshotDb,
+  readSnapshots,
+  recordObservation,
+  type SnapshotDb,
+} from "../src/lib/market/market-snapshot-store.server";
+import { bestTcgdexUsd } from "../src/lib/price/providers/tcgdex";
+import { fetchPublicPageDirect, PublicPageBlockedError } from "../src/lib/public-page-fetch";
+import type { TcgdexCardResponse } from "../src/lib/pokemon-tcg/api-types";
+import { cardWeekChange } from "../src/lib/trending";
+
+const DAY_MS = 86_400_000;
+const NOW = Date.now();
+const iso = (daysAgo: number) => new Date(NOW - daysAgo * DAY_MS).toISOString();
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "market-snapshot-"));
+const openDbs: SnapshotDb[] = [];
+let run = 0;
+let db: SnapshotDb;
+
+beforeEach(() => {
+  run += 1;
+  process.env.MARKET_SNAPSHOT_DB_PATH = path.join(tempDir, `snapshots-${run}.sqlite`);
+  db = openMarketSnapshotDb();
+  openDbs.push(db);
+});
+
+after(() => {
+  for (const open of openDbs) open.close();
+  fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+function target(partial: Partial<CrawlTarget> = {}): CrawlTarget {
+  return {
+    slug: "sv8-238",
+    cardId: "sv8-238",
+    language: "en",
+    setId: "sv8",
+    collectorNumber: "238",
+    printedTotal: 191,
+    name: "Pikachu ex",
+    rarity: "Special Illustration Rare",
+    supertype: "Pokémon",
+    imageUrl: "https://images.pokemontcg.io/sv8/238_hires.png",
+    releaseYear: 2024,
+    ...partial,
+  };
+}
+
+function catalog(
+  options: {
+    name?: string;
+    localId?: string;
+    usd?: number;
+    trend?: number;
+    avg1?: number;
+    avg7?: number;
+    avg30?: number;
+    updated?: string;
+  } = {},
+): TcgdexCardResponse {
+  const updated = options.updated ?? iso(1);
+  return {
+    id: "sv08-238",
+    localId: options.localId ?? "238",
+    name: options.name ?? "Pikachu ex",
+    rarity: "Special illustration rare",
+    variants: { holo: true },
+    set: { id: "sv08", name: "Surging Sparks", cardCount: { official: 191, total: 252 } },
+    pricing: {
+      tcgplayer: { unit: "USD", updated, holofoil: { marketPrice: options.usd ?? 120 } },
+      cardmarket: {
+        updated,
+        trend: options.trend ?? 110,
+        avg1: options.avg1 ?? options.trend ?? 110,
+        avg7: options.avg7 ?? 100,
+        avg30: options.avg30 ?? 100,
+      },
+    },
+  } as unknown as TcgdexCardResponse;
+}
+
+function sources(
+  record: TcgdexCardResponse | null,
+  psa: Awaited<ReturnType<CrawlSources["fetchPsa"]>> = { status: "no_match" },
+): CrawlSources {
+  return { fetchCatalogCard: async () => record, fetchPsa: async () => psa };
+}
+
+const psaHit = {
+  status: "ok" as const,
+  gradedPrices: [
+    {
+      grade: "PSA 10",
+      value: 480,
+      populationCount: 0,
+      source: "PriceCharting public page",
+      service: "PSA" as const,
+      evidenceType: "guide_snapshot" as const,
+    },
+  ],
+  population: {
+    status: "verified" as const,
+    totalCertified: 900,
+    grades: [{ grade: "PSA 10", count: 700 }, { grade: "PSA 9", count: 200 }],
+    source: "PriceCharting public population report",
+    fetchedAt: iso(0),
+    note: "",
+  },
+};
+
+test("a print matches only when both its number and its name agree", () => {
+  const print = { name: "Farfetch’d ex", collectorNumber: "7" };
+  assert.ok(isSamePrint(print, { name: "Farfetch'd ex", localId: "007" }));
+  assert.ok(!isSamePrint(print, { name: "Farfetch'd ex", localId: "17" }));
+  assert.ok(!isSamePrint(print, { name: "Farfetch'd", localId: "007" }));
+  assert.ok(
+    isSamePrint({ name: "Pikachu", collectorNumber: "TG05" }, { name: "Pikachu", localId: "TG5" }),
+  );
+});
+
+test("the week move never compares TCGPlayer with Cardmarket", () => {
+  // The two markets are 50% apart, but Cardmarket itself only moved 10%.
+  const quote = quoteFromTcgdexCard(catalog({ usd: 160, trend: 110, avg7: 100 }), "holofoil", NOW);
+  assert.equal(quote?.source, "tcgplayer");
+  assert.equal(quote?.priceUsd, 160);
+  assert.ok(Math.abs((quote?.averageMove?.percent ?? 0) - 0.1) < 1e-9);
+});
+
+test("implausible swings and disagreeing markets get no week move", () => {
+  const move = (options: Parameters<typeof catalog>[0]) =>
+    quoteFromTcgdexCard(catalog(options), "holofoil", NOW)?.averageMove;
+  assert.equal(move({ trend: 400, avg7: 100 }), null);
+  assert.equal(move({ trend: 100, avg7: 100, avg30: 10 }), null);
+  assert.equal(move({ usd: 900, trend: 110, avg7: 100 }), null);
+});
+
+test("a falling card is not reported as a gainer because Cardmarket's trend lags", () => {
+  // Real figures for Mega Charizard Y ex #294: 30d 374.72 > 7d 245.79 > 1d 224.98.
+  const quote = quoteFromTcgdexCard(
+    catalog({ usd: 195.32, trend: 321.44, avg1: 224.98, avg7: 245.79, avg30: 374.72 }),
+    "holofoil",
+    NOW,
+  );
+  assert.equal(quote?.priceUsd, 195.32);
+  assert.equal(quote?.averageMove, null);
+});
+
+test("set ids resolve against TCGdex's real list instead of being padded blindly", () => {
+  const known = new Set(["base1", "lc", "sv08", "sv10.5w", "sm7.5", "swsh4.5sv", "swsh12.5gg", "me02.5"]);
+  const resolve = (id: string) => resolveTcgdexSetId(id, known);
+  assert.equal(resolve("base1"), "base1");
+  assert.equal(resolve("base6"), "lc");
+  assert.equal(resolve("sv8"), "sv08");
+  assert.equal(resolve("rsv10pt5"), "sv10.5w");
+  assert.equal(resolve("sm75"), "sm7.5");
+  assert.equal(resolve("swsh45sv"), "swsh4.5sv");
+  assert.equal(resolve("swsh12pt5gg"), "swsh12.5gg");
+  assert.equal(resolve("me2pt5"), "me02.5");
+  assert.equal(resolve("unknown1"), null);
+});
+
+test("a tile linked by its TCGdex id still finds the stored row", async () => {
+  await crawlCard(db, target(), sources(catalog({ usd: 120 })), NOW);
+  assert.equal(readSnapshots(["sv08-238"]).get("sv08-238")?.market?.priceUsd, 120);
+  assert.equal(readSnapshots(["sv8-238"]).get("sv8-238")?.market?.priceUsd, 120);
+});
+
+test("an unpriced tile with a placeholder finish takes the stored price, other finishes do not", async () => {
+  await crawlCard(db, target(), sources(catalog({ usd: 120 })), NOW);
+  const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
+  const tile = (finish: "normal" | "reverseHolofoil", marketPriceUsd: number) =>
+    overlaySnapshotPrices([
+      { card: { ...bare, slug: "sv08-238", finish, marketPriceUsd }, score: 0, matchReason: "" },
+    ])[0].card;
+  assert.equal(tile("normal", 0).marketPriceUsd, 120);
+  assert.equal(tile("normal", 0).finish, "holofoil");
+  assert.equal(tile("normal", 4).marketPriceUsd, 4);
+  assert.equal(tile("reverseHolofoil", 0).marketPriceUsd, 0);
+});
+
+test("one odd sale cannot inflate the week move past the trend", () => {
+  const percent = (options: Parameters<typeof catalog>[0]) =>
+    quoteFromTcgdexCard(catalog(options), "holofoil", NOW)?.averageMove?.percent ?? 0;
+  assert.ok(Math.abs(percent({ trend: 114, avg1: 154 }) - 0.14) < 1e-9);
+  assert.ok(Math.abs(percent({ trend: 80, avg1: 95 }) + 0.05) < 1e-9);
+});
+
+test("the live TCGdex price reads the TCGPlayer bucket for the print's own finish", () => {
+  const pricing = {
+    cardmarket: { trend: 321.44 },
+    tcgplayer: { holofoil: { marketPrice: 195.32 }, "reverse-holofoil": { marketPrice: 12 } },
+  };
+  assert.equal(bestTcgdexUsd(pricing, "holofoil"), 195.32);
+  assert.equal(bestTcgdexUsd(pricing, "reverseHolofoil"), 12);
+  assert.equal(bestTcgdexUsd(pricing), 195.32);
+  // No bucket for this finish: fall back to Cardmarket, never to another finish.
+  assert.ok(Math.abs(bestTcgdexUsd(pricing, "normal") - 321.44 * 1.08) < 1e-9);
+});
+
+test("a price the marketplace stopped updating is not treated as current", () => {
+  assert.equal(quoteFromTcgdexCard(catalog({ updated: iso(60) }), "holofoil", NOW), null);
+});
+
+test("a recorded week-old price replaces the average, from the same market only", () => {
+  const quote = quoteFromTcgdexCard(catalog({ usd: 120 }), "holofoil", NOW)!;
+  const observation = (daysAgo: number, priceUsd: number, source: "tcgplayer" | "cardmarket") => ({
+    observedOn: iso(daysAgo).slice(0, 10),
+    priceUsd,
+    source,
+  });
+
+  assert.equal(
+    resolveWeekMove(quote, [observation(8, 60, "cardmarket"), observation(2, 90, "tcgplayer")])
+      ?.basis,
+    "cardmarket-7d-average",
+  );
+  const observed = resolveWeekMove(quote, [observation(8, 100, "tcgplayer")]);
+  assert.equal(observed?.basis, "observed");
+  assert.ok(Math.abs(observed!.percent - 0.2) < 1e-9);
+});
+
+test("an unmatched print stays pending and stores no price", async () => {
+  const outcome = await crawlCard(db, target(), sources(null), NOW);
+  assert.equal(outcome.status, "pending");
+  assert.equal(readSnapshots(["sv8-238"]).size, 0);
+  assert.equal(getSnapshotTrendingResponse("all"), null);
+});
+
+test("a blocked PSA source is recorded and does not cost the raw price", async () => {
+  const outcome = await crawlCard(
+    db,
+    target(),
+    sources(catalog(), { status: "blocked", error: "HTTP 403" }),
+    NOW,
+  );
+  assert.equal(outcome.status, "ok");
+  assert.equal(outcome.psaStatus, "blocked");
+  const row = db.prepare("SELECT psa_status, psa_error FROM market_snapshots").get();
+  assert.deepEqual({ ...(row as object) }, { psa_status: "blocked", psa_error: "HTTP 403" });
+  assert.equal(readSnapshots(["sv8-238"]).get("sv8-238")?.market?.priceUsd, 120);
+});
+
+test("a failed recrawl keeps the last good price and PSA data", async () => {
+  await crawlCard(db, target(), sources(catalog(), psaHit), NOW - DAY_MS);
+  const failing: CrawlSources = {
+    fetchCatalogCard: async () => {
+      throw new Error("HTTP 502");
+    },
+    fetchPsa: async () => ({ status: "no_match" }),
+  };
+  assert.equal((await crawlCard(db, target(), failing, NOW)).status, "error");
+
+  const stored = readSnapshots(["sv8-238"]).get("sv8-238");
+  assert.equal(stored?.market?.priceUsd, 120);
+  assert.equal(stored?.psa?.population?.totalCertified, 900);
+});
+
+test("Dex landing ranks by stored momentum, not price", async () => {
+  await crawlCard(
+    db,
+    target({ slug: "sv8-1", cardId: "sv8-1", name: "Flat Grail" }),
+    sources(catalog({ usd: 3000, trend: 2800, avg7: 2800, avg30: 2800 })),
+    NOW,
+  );
+  await crawlCard(
+    db,
+    target({ slug: "sv8-2", cardId: "sv8-2", collectorNumber: "2", name: "Small Riser" }),
+    sources(catalog({ usd: 20, trend: 19, avg7: 17.5, avg30: 17 })),
+    NOW,
+  );
+  await crawlCard(
+    db,
+    target({ slug: "sv8-3", cardId: "sv8-3", collectorNumber: "3", name: "Big Riser" }),
+    sources(catalog({ usd: 40, trend: 40, avg7: 30, avg30: 28 })),
+    NOW,
+  );
+
+  const landing = getSnapshotTrendingResponse("all");
+  assert.deepEqual(
+    landing?.results.map((result) => result.card.name),
+    ["Big Riser", "Small Riser"],
+  );
+  const change = cardWeekChange(landing!.results[0]!.card);
+  assert.equal(change?.current, 40);
+  assert.ok(Math.abs(change!.percent - 1 / 3) < 1e-9);
+  assert.equal(change?.versusAverage, true);
+  assert.equal(getSnapshotTrendingResponse("ja"), null);
+});
+
+test("snapshots age out of the landing instead of showing an old week", async () => {
+  await crawlCard(db, target(), sources(catalog({ updated: iso(20) })), NOW - 19 * DAY_MS);
+  assert.equal(getSnapshotTrendingResponse("all"), null);
+});
+
+test("card detail reads stored PSA prices and population", async () => {
+  await crawlCard(db, target(), sources(catalog(), psaHit), NOW);
+  const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
+
+  const card = applyMarketSnapshotToCard(bare);
+  const psa10 = card.gradedPrices.find((price) => price.grade === "PSA 10");
+  assert.equal(psa10?.value, 480);
+  assert.equal(psa10?.populationCount, 700);
+  assert.equal(psa10?.source, "PriceCharting public page");
+  assert.equal(card.psaPopulation.totalCertified, 900);
+  assert.equal(card.marketPriceUsd, 120);
+
+  const reverse = applyMarketSnapshotToCard({
+    ...bare,
+    finish: "reverseHolofoil",
+    marketPriceUsd: 7,
+  });
+  assert.equal(reverse.marketPriceUsd, 7);
+  assert.equal(reverse.psaPopulation.status, "pending");
+});
+
+test("search overlay keeps a price backed by sold comps", async () => {
+  await crawlCard(db, target(), sources(catalog()), NOW);
+  const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
+  const comps = {
+    ...bare,
+    marketPriceUsd: 135,
+    priceConsensus: {
+      finalEstimateUsd: 135,
+      confidence: "high" as const,
+      confidenceScore: 0.8,
+      sourceCount: 1,
+      sampleCount: 5,
+      methodology: "",
+      sources: [
+        {
+          source: "eBay",
+          value: 135,
+          confidence: "high" as const,
+          confidenceScore: 0.8,
+          evidenceType: "sold_comp" as const,
+          note: "",
+        },
+      ],
+    },
+  };
+  const [plain, sold] = overlaySnapshotPrices(
+    [bare, comps].map((card) => ({ card, score: 0, matchReason: "" })),
+  );
+  assert.equal(plain?.card.marketPriceUsd, 120);
+  assert.equal(sold?.card.marketPriceUsd, 135);
+  assert.ok(sold?.card.weekMove);
+});
+
+function cardsIndex() {
+  const index = new Database(":memory:");
+  openDbs.push(index);
+  index.exec(`CREATE TABLE cards_index (
+    slug TEXT, card_id TEXT, language_code TEXT, set_id TEXT, collector_number TEXT,
+    printed_total INTEGER, name TEXT, rarity TEXT, supertype TEXT, image_url TEXT, release_year INTEGER
+  )`);
+  const add = (id: string, language: string, number: string, rarity: string, year: number) =>
+    index
+      .prepare("INSERT INTO cards_index VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .run(`${language}--${id}`, id, language, "set", number, 100, id, rarity, "Pokemon", "", year);
+  add("old-common", "en", "5", "Common", 1999);
+  add("new-common", "en", "6", "Common", 2026);
+  add("old-chase", "en", "7", "Rare Secret", 2010);
+  add("new-chase", "en", "8", "Illustration Rare", 2026);
+  add("ja-secret", "ja", "120", "", 2026);
+  add("official-37382", "ja", "101", "Super Rare", 2026);
+  return index;
+}
+
+test("crawl order puts recent chase cards first and skips cards tried within the TTL", async () => {
+  const index = cardsIndex();
+  const options = { language: "all" as const, ttlMs: DAY_MS, max: 0, nowMs: NOW };
+  assert.deepEqual(
+    selectCrawlTargets(index, db, options).map((item) => item.slug),
+    ["new-chase", "ja--ja-secret", "old-chase", "new-common", "old-common"],
+  );
+
+  const at = (id: string) => target({ slug: id, cardId: id });
+  await crawlCard(db, at("new-chase"), sources(catalog()), NOW - 2 * 3_600_000);
+  await crawlCard(db, at("old-chase"), sources(catalog()), NOW - 2 * DAY_MS);
+  const failing: CrawlSources = {
+    fetchCatalogCard: async () => {
+      throw new Error("timeout");
+    },
+    fetchPsa: async () => ({ status: "no_match" }),
+  };
+  await crawlCard(db, at("new-common"), failing, NOW);
+
+  assert.deepEqual(
+    selectCrawlTargets(index, db, { ...options, language: "en" }).map((item) => item.slug),
+    ["old-chase", "new-common", "old-common"],
+  );
+  assert.equal(selectCrawlTargets(index, db, { ...options, max: 2 }).length, 2);
+});
+
+test("an interrupted crawl keeps finished cards and stops taking new ones", async () => {
+  const stop = new AbortController();
+  const targets = ["a", "b", "c"].map((id) => target({ slug: id, cardId: id }));
+  const result = await runMarketCrawl(db, targets, {
+    concurrency: 1,
+    sources: sources(catalog()),
+    signal: stop.signal,
+    onOutcome: (_outcome, done) => {
+      if (done === 2) stop.abort();
+    },
+  });
+  assert.deepEqual(result, { done: 2, stoppedBy: "interrupted" });
+  assert.equal(readSnapshots(["a", "b", "c"]).size, 2);
+});
+
+test("a refused page is final: one request, no reader proxy, then the host is skipped", async (t) => {
+  const requested: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requested.push(url);
+    assert.match(new Headers(init.headers).get("user-agent") ?? "", /PokePokedexCrawler/);
+    return new Response("<title>Just a moment...</title>", { status: 403 });
+  });
+
+  const url = "https://refuses.example/game/card";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await assert.rejects(fetchPublicPageDirect(url, { minIntervalMs: 0 }), PublicPageBlockedError);
+  }
+  assert.deepEqual(requested, [url]);
+});
+
+test("an own observation is stored under the marketplace's date", async () => {
+  await crawlCard(db, target(), sources(catalog({ updated: iso(2) })), NOW);
+  recordObservation(db, "sv8-238", {
+    observedOn: iso(9).slice(0, 10),
+    source: "tcgplayer",
+    priceUsd: 100,
+  });
+  await crawlCard(db, target(), sources(catalog({ updated: iso(2) })), NOW);
+  const stored = readSnapshots(["sv8-238"]).get("sv8-238");
+  assert.deepEqual(
+    stored?.market?.priceHistory.map((point) => point.date),
+    [iso(9).slice(0, 10), iso(2).slice(0, 10)],
+  );
+  assert.equal(stored?.market?.weekMove?.basis, "observed");
+});

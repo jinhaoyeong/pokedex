@@ -15,6 +15,9 @@ test("Pokemon TCG card ids rewrite to TCGdex lookup ids for secret-rare details"
   assert.equal(preferTcgdexCardLookupId("me2pt5-295"), "me02.5-295");
   assert.equal(preferTcgdexCardLookupId("me02.5-295"), "me02.5-295");
   assert.equal(preferTcgdexCardLookupId("sv8-123"), "sv08-123");
+  assert.equal(preferTcgdexCardLookupId("me2-98"), "me02-098");
+  assert.equal(preferTcgdexCardLookupId("swsh12-7"), "swsh12-007");
+  assert.equal(preferTcgdexCardLookupId("sm12-7"), "sm12-7");
 });
 
 test("Japanese set codes are not rewritten to English padded ids", () => {
