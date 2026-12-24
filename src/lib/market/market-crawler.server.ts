@@ -50,7 +50,7 @@ import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.s
 import type { TcgdexCardBrief, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
 import { TCGDEX_API_BASE_URL } from "@/lib/pokemon-tcg/tcgdex-normalizers";
-import { buildTcgdexSetIdCandidate } from "@/lib/pokemon-tcg/text-and-collector-utils";
+import { resolveTcgdexSetId } from "@/lib/market/tcgdex-set-ids";
 import { CRAWLER_USER_AGENT, PublicPageBlockedError } from "@/lib/public-page-fetch";
 import { cardMomentumScore } from "@/lib/trending";
 import type { GradedPrice, PricePoint, PsaPopulationSnapshot, TcgCard } from "@/types/pokemon";
@@ -264,48 +264,6 @@ export function createSetPrintsReader(index: InstanceType<typeof Database>) {
     }
     return prints;
   };
-}
-
-/** Sets whose TCGdex id cannot be derived from the Pokemon TCG API id. */
-const TCGDEX_SET_IDS: Record<string, string> = {
-  base6: "lc",
-  bp: "bog",
-  cel25c: "cel25cc",
-  fut20: "fut2020",
-  hsp: "hgssp",
-  mcd11: "2011bw",
-  mcd12: "2012bw",
-  mcd14: "2014xy",
-  mcd15: "2015xy",
-  mcd16: "2016xy",
-  mcd17: "2017sm",
-  mcd18: "2018sm",
-  mcd19: "2019sm",
-  mcd21: "2021swsh",
-  mcd22: "2022swsh",
-  pgo: "swsh10.5",
-  rsv10pt5: "sv10.5w",
-  tk1a: "tk-ex-latia",
-  tk1b: "tk-ex-latio",
-  tk2a: "tk-ex-p",
-  tk2b: "tk-ex-m",
-  zsv10pt5: "sv10.5b",
-};
-
-/**
- * TCGdex pads some set ids (`sv08`), dots others (`swsh4.5sv`) and leaves the
- * rest alone (`base1`), so every guess is checked against its real set list.
- */
-export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>): string | null {
-  const id = setId.trim().toLowerCase();
-  const candidates = [
-    TCGDEX_SET_IDS[id],
-    id,
-    buildTcgdexSetIdCandidate(id),
-    id.replace(/pt5/, ".5"),
-    id.replace(/^([a-z]+\d)5(?=[a-z]*$)/, "$1.5"),
-  ];
-  return candidates.find((candidate) => candidate && knownIds.has(candidate)) ?? null;
 }
 
 /** Finds catalog records, remembering each set's list. */

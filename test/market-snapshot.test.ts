@@ -7,14 +7,18 @@ import test, { after, beforeEach } from "node:test";
 import Database from "better-sqlite3";
 
 import {
+  applySnapshotMarket,
   isSamePrint,
   quoteFromTcgdexCard,
   resolveWeekMove,
   type CrawlTarget,
+  type SnapshotMarket,
 } from "../src/lib/market/market-snapshot";
+import { marketFromCatalogPrice } from "../src/lib/market/catalog-market";
+import { catalogSlugCandidates, resolveTcgdexSetId } from "../src/lib/market/tcgdex-set-ids";
+import { displayableListPriceUsd } from "../src/lib/price/list-price-trust";
 import {
   crawlCard,
-  resolveTcgdexSetId,
   runMarketCrawl,
   runSlabDetailCrawl,
   selectCrawlTargets,
@@ -193,6 +197,39 @@ test("set ids resolve against TCGdex's real list instead of being padded blindly
   assert.equal(resolve("swsh12pt5gg"), "swsh12.5gg");
   assert.equal(resolve("me2pt5"), "me02.5");
   assert.equal(resolve("unknown1"), null);
+});
+
+test("a TCGdex link finds the card under the id the catalog stores it by", () => {
+  const finds = (slug: string, stored: string) => assert.ok(catalogSlugCandidates(slug).includes(stored), slug);
+  finds("sv08.5-001", "sv8pt5-1");
+  finds("sv08-238", "sv8-238");
+  finds("me01-001", "me1-1");
+  finds("sm7.5-1", "sm75-1");
+  finds("swsh4.5sv-SV001", "swsh45sv-SV1");
+  finds("swsh10.5-001", "pgo-1");
+  finds("sv10.5w-001", "rsv10pt5-1");
+  assert.equal(catalogSlugCandidates("swsh7-215")[0], "swsh7-215");
+  assert.deepEqual(catalogSlugCandidates("ja--SV8a-205"), ["ja--SV8a-205"]);
+});
+
+test("a real price is shown even where the catalog had only guessed one", () => {
+  const guess = { source: "Early market estimate", status: "estimated", fetchedAt: "", confidence: 0.28 };
+  const card = {
+    slug: "sv08.5-006", name: "Leafeon ex", language: "en", finish: "holofoil", rarity: "Localized release",
+    marketPriceUsd: 2, gradedPrices: [], priceHistory: [], sources: [guess],
+  } as unknown as TcgCard;
+  assert.equal(displayableListPriceUsd(card), 0);
+  const market = { priceUsd: 3.14, source: "tcgplayer", finish: "holofoil", asOf: "2026-12-24T09:00:00Z", weekMove: null, priceHistory: [] };
+  const priced = (guessed: TcgCard) => applySnapshotMarket(guessed, market as unknown as SnapshotMarket);
+  assert.equal(displayableListPriceUsd(priced(card)), 3.14);
+  // The finish that came with the guess is a guess too: this card is only sold as a holo.
+  const finishMarkets = [{ id: "normal", ungradedUsd: 2 }, { id: "holofoil", ungradedUsd: 0 }];
+  const wrongFinish = priced({ ...card, finish: "normal", finishMarkets } as unknown as TcgCard);
+  assert.equal(displayableListPriceUsd(wrongFinish), 3.14);
+  assert.deepEqual(wrongFinish.finishMarkets?.map((finish) => finish.ungradedUsd), [0, 3.14]);
+  assert.equal(marketFromCatalogPrice(
+    { productId: 1, prices: { holofoil: { usd: 0.4 } }, asOf: new Date(NOW).toISOString() },
+    { ...card, finish: "normal" }, NOW)?.priceUsd, 0.4);
 });
 
 test("a tile linked by its TCGdex id still finds the stored row", async () => {

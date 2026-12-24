@@ -1,10 +1,8 @@
 import { getHeadlineMarketPriceUsd } from "@/lib/localized-set-market";
 import { isFirstEditionFinish } from "@/lib/card-finish";
 import { cardHasPartialPreviewMarketData } from "@/lib/grading-market-lookup";
+import { hasGuessedPrice } from "@/lib/market/stored-price";
 import type { TcgCard } from "@/types/pokemon";
-
-const EXPLICIT_ESTIMATE_PATTERN =
-  /early market estimate|localized market estimate|rarity estimate|localized search group estimate/i;
 
 const VERIFIED_MARKET_SOURCE_PATTERN =
   /pricecharting|public guide|public sold|magery|grading market consensus/i;
@@ -30,19 +28,6 @@ function hasVerifiedMarketSource(card: TcgCard) {
   );
 }
 
-function hasExplicitEstimateSource(card: TcgCard) {
-  return Boolean(
-    card.sources?.some((source) => EXPLICIT_ESTIMATE_PATTERN.test(source.source)) ||
-      card.priceConsensus?.sources?.some((source) =>
-        EXPLICIT_ESTIMATE_PATTERN.test(source.source ?? ""),
-      ) ||
-      card.gradedPrices?.some(
-        (price) =>
-          price.grade === "Ungraded" && EXPLICIT_ESTIMATE_PATTERN.test(price.source ?? ""),
-      ),
-  );
-}
-
 /**
  * Low-confidence launch/rarity estimates that can be off by an order of
  * magnitude (a few hundred on a few-thousand-dollar chase card). List tiles
@@ -53,7 +38,7 @@ export function isLowConfidenceLocalizedEstimate(card: TcgCard) {
     return false;
   }
 
-  if (hasExplicitEstimateSource(card)) {
+  if (hasGuessedPrice(card)) {
     return true;
   }
 
@@ -89,7 +74,7 @@ export function cardNeedsListPriceLookup(card: TcgCard) {
     return true;
   }
 
-  return hasExplicitEstimateSource(card);
+  return hasGuessedPrice(card);
 }
 
 /** Guide/sold headline safe to show and sort on immediately. */
@@ -108,7 +93,7 @@ export function trustedListPriceUsd(card: TcgCard) {
  * first paint. Launch/rarity estimates stay hidden.
  */
 export function displayableListPriceUsd(card: TcgCard) {
-  if (hasExplicitEstimateSource(card) && !hasVerifiedMarketSource(card)) {
+  if (hasGuessedPrice(card) && !hasVerifiedMarketSource(card)) {
     return 0;
   }
 

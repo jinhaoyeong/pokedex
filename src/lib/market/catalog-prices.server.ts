@@ -5,6 +5,7 @@ import { inArray } from "drizzle-orm";
 import { withCacheDb } from "@/db/safe-db";
 import { catalogPrices } from "@/db/schema";
 import type { CatalogPrice } from "@/lib/market/catalog-market";
+import { catalogSlugCandidates } from "@/lib/market/tcgdex-set-ids";
 
 /**
  * The daily TCGplayer price of any card, whether or not somebody has opened it.
@@ -16,20 +17,21 @@ export async function loadCatalogPrices(
 ): Promise<Map<string, CatalogPrice>> {
   // One row holds every edition. Some links also name an English card with its language in front.
   const stored = (slug: string) => slug.replace(/^en--/, "").replace(/-(?:1st-edition|unlimited)$/, "");
+  const candidates = new Map(slugs.map((slug) => [slug, catalogSlugCandidates(stored(slug))]));
   const rows = slugs.length
     ? await withCacheDb(
         (db) =>
           db
             .select()
             .from(catalogPrices)
-            .where(inArray(catalogPrices.slug, [...new Set(slugs.map(stored))])),
+            .where(inArray(catalogPrices.slug, [...new Set([...candidates.values()].flat())])),
         { timeoutMs },
       )
     : null;
   const bySlug = new Map((rows ?? []).map((row) => [row.slug, row]));
   return new Map(
     slugs.flatMap((slug): Array<[string, CatalogPrice]> => {
-      const row = bySlug.get(stored(slug));
+      const row = candidates.get(slug)?.map((candidate) => bySlug.get(candidate)).find(Boolean);
       return row
         ? [[slug, { productId: row.productId, prices: row.prices, asOf: row.asOf.toISOString() }]]
         : [];

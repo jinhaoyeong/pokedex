@@ -13,7 +13,13 @@ import {
   formatBilingualName,
   normalizeSetCode,
 } from "@/lib/pokemon-tcg/text-and-collector-utils";
-import { hasEvidencedPrice, STORED_PRICE_METHODOLOGY } from "@/lib/market/stored-price";
+import {
+  hasEvidencedPrice,
+  hasGuessedPrice,
+  hasRealPrice,
+  isRawEstimate,
+  STORED_PRICE_METHODOLOGY,
+} from "@/lib/market/stored-price";
 import { EUR_TO_USD } from "@/lib/price/providers/shared";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
 import type {
@@ -450,14 +456,18 @@ export function applySnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgC
 export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
   // Tiles built from a bare TCGdex listing say `normal` with no price, which
   // means "unknown", not "the non-holo print".
-  const unknownFinish = card.finish === "normal" && !(card.marketPriceUsd > 0);
+  const unknownFinish = card.finish === "normal" && !hasRealPrice(card);
   if (card.finish && card.finish !== market.finish && !unknownFinish) {
     return card;
   }
 
   const finishMarkets = card.finishMarkets?.some((finish) => finish.id === market.finish)
     ? card.finishMarkets.map((finish) =>
-        finish.id === market.finish ? { ...finish, ungradedUsd: market.priceUsd } : finish,
+        finish.id === market.finish
+          ? { ...finish, ungradedUsd: market.priceUsd }
+          : hasGuessedPrice(card)
+            ? { ...finish, ungradedUsd: 0 }
+            : finish,
       )
     : undefined;
   const source = snapshotSourceLabel(market.source);
@@ -509,7 +519,10 @@ export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCa
         confidence: 0.77,
         note: `Raw price published ${market.asOf.slice(0, 10)}.`,
       },
-      ...card.sources.filter((note) => note.source !== source),
+      // The guess this price replaces would otherwise still hide it on tiles.
+      ...card.sources.filter(
+        (note) => note.source !== source && !isRawEstimate(note.source),
+      ),
     ],
   };
 }

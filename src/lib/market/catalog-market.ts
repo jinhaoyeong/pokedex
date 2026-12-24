@@ -6,6 +6,7 @@ import {
   tcgplayerQuote,
   type SnapshotMarket,
 } from "@/lib/market/market-snapshot";
+import { hasRealPrice } from "@/lib/market/stored-price";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
 /** TCGplayer's price for one finish, with the last days' prices so a week's move can be measured. */
@@ -52,10 +53,13 @@ function priceOf(prices: CatalogPrices, finish: CardFinishId) {
   return prices[finish] ?? (other && prices[other]);
 }
 
+type FinishFacts = Pick<TcgCard, "finish" | "rarity" | "name" | "marketPriceUsd"> &
+  Partial<Pick<TcgCard, "sources" | "priceConsensus" | "gradedPrices">>;
+
 /** The finish on the page, or the one the card is usually sold in when the page does not know. */
-function pickFinish(prices: CatalogPrices, card: Pick<TcgCard, "finish" | "rarity" | "name" | "marketPriceUsd">) {
-  // A bare catalog listing says "normal" with no price, which means "unknown".
-  const isKnown = card.finish && !(card.finish === "normal" && !(card.marketPriceUsd > 0));
+function pickFinish(prices: CatalogPrices, card: FinishFacts) {
+  // A bare catalog listing says "normal" with no real price, which means "unknown".
+  const isKnown = card.finish && (card.finish !== "normal" || hasRealPrice(card));
   if (isKnown) {
     return priceOf(prices, card.finish!) ? card.finish! : null;
   }
@@ -73,7 +77,7 @@ function pickFinish(prices: CatalogPrices, card: Pick<TcgCard, "finish" | "rarit
  * that is only sold as an ordinary card is an ordinary card.
  */
 export function withSoldFinish(card: TcgCard, price: CatalogPrice | undefined): TcgCard {
-  const isGuess = card.finish === "holofoil" && !(card.marketPriceUsd > 0);
+  const isGuess = card.finish === "holofoil" && !hasRealPrice(card);
   return isGuess && price?.prices.normal && !priceOf(price.prices, "holofoil")
     ? { ...card, finish: "normal" }
     : card;
@@ -82,7 +86,7 @@ export function withSoldFinish(card: TcgCard, price: CatalogPrice | undefined): 
 /** The daily TCGplayer price in the shape stored lookups use, or null when there is none to show. */
 export function marketFromCatalogPrice(
   price: CatalogPrice | undefined,
-  card: Pick<TcgCard, "finish" | "rarity" | "name" | "marketPriceUsd">,
+  card: FinishFacts,
   nowMs = Date.now(),
 ): SnapshotMarket | null {
   if (!price || !isFreshTimestamp(price.asOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)) {
