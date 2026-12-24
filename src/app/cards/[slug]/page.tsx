@@ -29,12 +29,12 @@ export async function generateMetadata({
 }
 
 async function CardDetailServer({ slug }: { slug: string }) {
-  // Identity and stored prices only. Live market scrapes stay on /api/price and
-  // /api/grading-market so this Suspense boundary can resolve without waiting
-  // on Magery or PriceCharting crawls.
+  // Identity and stored prices only. A card nobody looked up yet asks for its live
+  // prices once it is open, because this also runs for links loaded ahead of time.
   let initialCard: TcgCard | null = null;
   let lookupFailed = false;
   let initialNotFound = false;
+  let needsLookup = false;
 
   // Asked for at once, so the stored prices are usually here before the identity is.
   const stored = {
@@ -44,9 +44,11 @@ async function CardDetailServer({ slug }: { slug: string }) {
 
   try {
     const lookup = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 1_500 });
-    initialCard = lookup.card
-      ? (await withStoredMarket(sanitizePartialPreviewMarketCard(lookup.card), stored)).card
-      : null;
+    if (lookup.card) {
+      const market = await withStoredMarket(sanitizePartialPreviewMarketCard(lookup.card), stored);
+      initialCard = market.card;
+      needsLookup = Boolean(market.lookUp);
+    }
     lookupFailed = lookup.lookupFailed;
     initialNotFound = !lookup.card && !lookup.lookupFailed;
   } catch (error) {
@@ -60,6 +62,7 @@ async function CardDetailServer({ slug }: { slug: string }) {
       initialCard={initialCard}
       lookupFailed={lookupFailed}
       initialNotFound={initialNotFound}
+      needsLookup={needsLookup}
     />
   );
 }

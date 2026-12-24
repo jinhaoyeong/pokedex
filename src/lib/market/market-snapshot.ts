@@ -13,7 +13,7 @@ import {
   formatBilingualName,
   normalizeSetCode,
 } from "@/lib/pokemon-tcg/text-and-collector-utils";
-import { STORED_PRICE_METHODOLOGY } from "@/lib/market/stored-price";
+import { hasEvidencedPrice, STORED_PRICE_METHODOLOGY } from "@/lib/market/stored-price";
 import { EUR_TO_USD } from "@/lib/price/providers/shared";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
 import type {
@@ -346,6 +346,8 @@ export type SnapshotPsa = {
   pricesAt?: string;
   censusAt?: string;
   salesAt?: string;
+  /** Last live attempt at the detailed parts, so a card without any is not asked for on every view. */
+  detailTriedAt?: string;
   recentSales?: SaleRecord[];
   lowestListing?: ActiveListing | null;
   /** Copies graded by CGC, known only as a total. */
@@ -388,6 +390,19 @@ export function mergeSnapshotPsa(
 }
 
 /** Puts a stored raw price on a card. Cards showing another finish are left alone. */
+/**
+ * A stored catalog price replaces another catalog price, never one already
+ * backed by guides or sold comps. Those cards only gain the 7-day move.
+ */
+export function applySnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
+  if (!hasEvidencedPrice(card)) {
+    return withSnapshotMarket(card, market);
+  }
+  return !card.finish || card.finish === market.finish
+    ? { ...card, weekMove: market.weekMove }
+    : card;
+}
+
 export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
   // Tiles built from a bare TCGdex listing say `normal` with no price, which
   // means "unknown", not "the non-holo print".

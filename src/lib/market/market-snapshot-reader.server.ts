@@ -17,8 +17,8 @@ import type { CardLanguageFilter } from "@/types/pokemon";
 
 /**
  * Snapshots for pages. The machine that crawls reads its own file. Anywhere
- * else, such as the deployed site, they come from the copy that
- * `npm run crawl:publish` puts in Postgres. A slow or missing database means
+ * else, such as the deployed site, they come from Postgres, filled by live
+ * lookups and by `npm run crawl:publish`. A slow or missing database means
  * "no snapshot", never a slow or broken page.
  */
 const READ_TIMEOUT_MS = 1_000;
@@ -36,6 +36,8 @@ function fromPublished(row: PublishedRow, nowMs: number) {
       priceAsOf: row.priceAsOf?.toISOString() ?? null,
       psa: row.psaJson,
       psaFetchedAt: row.psaFetchedAt?.toISOString() ?? null,
+      updatedAt: row.updatedAt.toISOString(),
+      psaCheckedAt: row.psaCheckedAt?.toISOString() ?? null,
     },
     nowMs,
   );

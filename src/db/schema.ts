@@ -1,6 +1,7 @@
 import {
   boolean,
   bit,
+  date,
   doublePrecision,
   index,
   integer,
@@ -333,6 +334,8 @@ export const marketSnapshots = pgTable(
     priceAsOf: timestamp("price_as_of", { withTimezone: true }),
     psaJson: jsonb("psa_json").$type<SnapshotPsa>(),
     psaFetchedAt: timestamp("psa_fetched_at", { withTimezone: true }),
+    /** When a slab source last answered for this print, even with nothing. */
+    psaCheckedAt: timestamp("psa_checked_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (table) => [
@@ -340,6 +343,18 @@ export const marketSnapshots = pgTable(
     index("market_snapshots_momentum_idx").on(table.momentumScore),
     index("market_snapshots_updated_idx").on(table.updatedAt),
   ],
+);
+
+/** Requests every server instance made to a rate-limited price source, per day. */
+export const marketLookupUsage = pgTable(
+  "market_lookup_usage",
+  {
+    kind: text("kind").notNull(),
+    day: date("day").notNull(),
+    used: integer("used").notNull().default(0),
+    pausedUntil: timestamp("paused_until", { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.kind, table.day] })],
 );
 
 export const cardsCatalog = pgTable(

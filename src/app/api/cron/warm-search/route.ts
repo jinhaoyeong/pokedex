@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { cronAuthorized } from "@/lib/cron-auth.server";
 import { runWarmSearchJobs } from "@/lib/warm-search.server";
 
 export const runtime = "nodejs";
@@ -8,17 +9,6 @@ export const maxDuration = 60;
 
 // Hobby Vercel accounts reject cron expressions that fire more than once per day.
 // Keep vercel.json at `0 6 * * *` (once daily, ~06:00 UTC).
-
-function cronAuthorized(request: Request) {
-  const secret = process.env.CRON_SECRET?.trim() || process.env.ADMIN_SECRET_KEY?.trim();
-  const authorization = request.headers.get("authorization");
-
-  if (secret) {
-    return authorization === `Bearer ${secret}`;
-  }
-
-  return request.headers.get("x-vercel-cron") === "1" || process.env.NODE_ENV !== "production";
-}
 
 export async function GET(request: Request) {
   if (!cronAuthorized(request)) {

@@ -14,8 +14,13 @@ import { mergeCatalogCard, withoutSlabMarket } from "@/lib/card-detail-catalog-m
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
 import type { TcgCard } from "@/types/pokemon";
 
+/** A little over the server's own limit for a live lookup. */
+const LOOKUP_TIMEOUT_MS = 6_000;
+
 type LoadState =
   | { status: "loading" }
+  /** The print is known and its first live lookup is running. */
+  | { status: "looking_up"; card: TcgCard }
   | { status: "ready"; card: TcgCard }
   | { status: "unavailable" }
   | { status: "not_found" };
@@ -24,13 +29,18 @@ function resolveInitialState({
   initialCard,
   lookupFailed,
   initialNotFound,
+  needsLookup,
 }: {
   initialCard: TcgCard | null;
   lookupFailed: boolean;
   initialNotFound: boolean;
+  needsLookup: boolean;
 }): LoadState {
   if (initialCard) {
-    return { status: "ready", card: sanitizePartialPreviewMarketCard(initialCard) };
+    return {
+      status: needsLookup ? "looking_up" : "ready",
+      card: sanitizePartialPreviewMarketCard(initialCard),
+    };
   }
 
   if (initialNotFound) {
@@ -49,14 +59,17 @@ export function CardDetailLoader({
   initialCard = null,
   lookupFailed = false,
   initialNotFound = false,
+  needsLookup = false,
 }: {
   slug: string;
   initialCard?: TcgCard | null;
   lookupFailed?: boolean;
   initialNotFound?: boolean;
+  /** Nothing is stored for this card yet, so its prices are looked up now. */
+  needsLookup?: boolean;
 }) {
   const [state, setState] = useState<LoadState>(() =>
-    resolveInitialState({ initialCard, lookupFailed, initialNotFound }),
+    resolveInitialState({ initialCard, lookupFailed, initialNotFound, needsLookup }),
   );
 
   useEffect(() => {
@@ -86,15 +99,18 @@ export function CardDetailLoader({
       });
     }
 
-    if (initialCard) {
+    if (initialCard && !needsLookup) {
       warmClientCardCache(slug, sanitizePartialPreviewMarketCard(initialCard));
     }
 
     // Prefer HTTP cache for catalog identity (API sets max-age). Market panels
     // still refresh independently via /api/price and /api/grading-market.
-    fetch(`/api/cards/${encodeURIComponent(slug)}`, {
-      cache: "default",
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+    fetch(`/api/cards/${encodeURIComponent(slug)}${needsLookup ? "?live=1" : ""}`, {
+      cache: needsLookup ? "no-store" : "default",
+      signal: AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(needsLookup ? LOOKUP_TIMEOUT_MS : 10_000),
+      ]),
     })
       .then(async (response) => {
         if (response.status === 404) {
@@ -121,6 +137,10 @@ export function CardDetailLoader({
         }
 
         setState((current) => {
+          if (current.status === "looking_up") {
+            return { status: "ready", card: next.status === "ready" ? next.card : current.card };
+          }
+
           if (next.status === "not_found") {
             return current.status === "ready" ? current : next;
           }
@@ -142,25 +162,24 @@ export function CardDetailLoader({
           return;
         }
 
-        if (error instanceof Error && error.name === "AbortError") {
-          setState((current) =>
-            current.status === "ready" ? current : { status: "unavailable" },
-          );
-          return;
-        }
-
         setState((current) =>
-          current.status === "ready" ? current : { status: "unavailable" },
+          "card" in current
+            ? { status: "ready", card: current.card }
+            : { status: "unavailable" },
         );
       });
 
     return () => {
       controller.abort();
     };
-  }, [slug, initialCard, initialNotFound, lookupFailed]);
+  }, [slug, initialCard, initialNotFound, lookupFailed, needsLookup]);
 
   if (state.status === "loading") {
     return <CardDetailSkeleton />;
+  }
+
+  if (state.status === "looking_up") {
+    return <CardDetailSkeleton card={state.card} />;
   }
 
   if (state.status === "unavailable") {

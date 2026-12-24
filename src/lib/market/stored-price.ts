@@ -8,6 +8,18 @@ export function hasStoredMarketPrice(card: Pick<TcgCard, "marketPriceUsd" | "pri
   return card.marketPriceUsd > 0 && card.priceConsensus?.methodology === STORED_PRICE_METHODOLOGY;
 }
 
+/** The price is backed by guides or sold comps, which a marketplace price does not replace. */
+export function hasEvidencedPrice(card: Pick<TcgCard, "marketPriceUsd" | "priceConsensus">) {
+  return (
+    card.marketPriceUsd > 0 &&
+    Boolean(
+      card.priceConsensus?.sources.some(
+        (source) => source.value > 0 && source.evidenceType !== "catalog",
+      ),
+    )
+  );
+}
+
 /**
  * Whether a price lookup that finished after the page was drawn may change the
  * price on it. A gap is always filled. A price already shown only gives way to

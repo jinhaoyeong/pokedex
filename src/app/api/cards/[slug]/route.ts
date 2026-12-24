@@ -24,7 +24,7 @@ const EDGE_CACHE_CONTROL =
 const MEMORY_TTL_MS = 5 * 60_000;
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
   const { slug } = await context.params;
@@ -32,16 +32,22 @@ export async function GET(
   // from masking the strict official-detail identity handoff below.
   const memoKey = `card:v8:${slug}`;
   const memoized = readCachedResponse<Record<string, unknown>>(memoKey);
+  // An open card page with nothing stored waits here for its first live lookup.
+  const isLive = new URL(request.url).searchParams.get("live") === "1";
+  const withMarket = async (found: TcgCard) => {
+    const market = await withStoredMarket(sanitizePartialPreviewMarketCard(found));
+    return isLive && market.lookUp ? market.lookUp() : market;
+  };
 
   if (memoized) {
     const stored =
       memoized.card && typeof memoized.card === "object"
-        ? await withStoredMarket(sanitizePartialPreviewMarketCard(memoized.card as TcgCard))
+        ? await withMarket(memoized.card as TcgCard)
         : null;
 
     return NextResponse.json({ ...memoized, ...(stored ? { card: stored.card } : {}) }, {
       headers: {
-        "Cache-Control": stored && !stored.complete ? "no-store" : EDGE_CACHE_CONTROL,
+        "Cache-Control": isLive || (stored && !stored.complete) ? "no-store" : EDGE_CACHE_CONTROL,
         "X-Memory-Cache": "hit",
       },
     });
@@ -58,7 +64,7 @@ export async function GET(
     const localCard = lookupBundledCardBySlug(slug) ?? getCardBySlug(slug);
 
     if (localCard && !isPokemonTcgPocketPrint(localCard)) {
-      const stored = await withStoredMarket(sanitizePartialPreviewMarketCard(localCard));
+      const stored = await withMarket(localCard);
       return NextResponse.json(
         { card: stored.card, source: "local", degraded: true },
         {
@@ -86,7 +92,7 @@ export async function GET(
   }
 
   if (card && !isPokemonTcgPocketPrint(card)) {
-    const stored = await withStoredMarket(sanitizePartialPreviewMarketCard(card));
+    const stored = await withMarket(card);
     const payload = {
       card: stored.card,
       source: source ?? (getCardBySlug(slug) ? "local" : "live"),
@@ -99,7 +105,7 @@ export async function GET(
     return NextResponse.json(payload, {
       headers: {
         // Prices missing because the database was slow must not be kept for an hour.
-        "Cache-Control": factsReady && stored.complete ? EDGE_CACHE_CONTROL : "no-store",
+        "Cache-Control": !isLive && factsReady && stored.complete ? EDGE_CACHE_CONTROL : "no-store",
       },
     });
   }

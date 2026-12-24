@@ -40,6 +40,7 @@ import {
   readPokeInvestPsa,
   readPokeInvestSales,
   type PokeInvestLookup,
+  type PokeInvestMatch,
   type SetPrint,
 } from "@/lib/market/pokeinvest-provider";
 import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
@@ -57,7 +58,7 @@ const TCGDEX_TIMEOUT_MS = 10_000;
 const PRICECHARTING_MIN_INTERVAL_MS = 2_500;
 const HISTORY_POINTS = 60;
 /** Slab prices and counts move slowly and the source's allowance is small. */
-const PSA_REFRESH_MS = 7 * 86_400_000;
+export const PSA_REFRESH_MS = 7 * 86_400_000;
 
 export type PsaLookup = {
   status: PsaCrawlStatus;
@@ -87,12 +88,20 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function fetchTcgdex<T>(pathname: string, minIntervalMs: number): Promise<T | null> {
-  return runGovernedHostRequest(TCGDEX_HOST, { minIntervalMs, jitterMs: 50 }, async () => {
+/** For a lookup a visitor waits on: no queue, and a slow answer is given up on early. */
+const LIVE_TCGDEX_TIMEOUT_MS = 3_000;
+
+async function fetchTcgdex<T>(
+  pathname: string,
+  minIntervalMs: number,
+  live = false,
+): Promise<T | null> {
+  const spacing = live ? { minIntervalMs: 0, bypassQueue: true } : { minIntervalMs, jitterMs: 50 };
+  return runGovernedHostRequest(TCGDEX_HOST, spacing, async () => {
     try {
       const response = await fetch(`${TCGDEX_API_BASE_URL}/${pathname}`, {
         headers: { "User-Agent": CRAWLER_USER_AGENT },
-        signal: AbortSignal.timeout(TCGDEX_TIMEOUT_MS),
+        signal: AbortSignal.timeout(live ? LIVE_TCGDEX_TIMEOUT_MS : TCGDEX_TIMEOUT_MS),
       });
       if (response.status === 404) {
         recordHostSuccess(TCGDEX_HOST);
@@ -176,6 +185,19 @@ async function fetchPsaFromPriceCharting(card: TcgCard, minIntervalMs: number): 
   }
 }
 
+/** The PSA 10 price and PSA total that come with a search match. */
+export function psaFromPokeInvest(match: PokeInvestMatch | null): PsaLookup {
+  const found = match ? readPokeInvestPsa(match, null, null) : null;
+  return found?.gradedPrices.length || found?.population
+    ? {
+        status: "ok",
+        gradedPrices: found.gradedPrices,
+        population: found.population,
+        sourceId: match?.id,
+      }
+    : { status: "no_match", error: "PokeInvest does not list this print" };
+}
+
 /** PokeInvest first; PriceCharting for prints it does not list or when it fails. */
 function createPsaSource(
   minIntervalMs: number,
@@ -184,15 +206,9 @@ function createPsaSource(
   return async (card) => {
     let failure: string | undefined;
     try {
-      const match = await pokeInvest.find(card);
-      const found = match ? readPokeInvestPsa(match, null, null) : null;
-      if (found?.gradedPrices.length || found?.population) {
-        return {
-          status: "ok",
-          gradedPrices: found.gradedPrices,
-          population: found.population,
-          sourceId: match?.id,
-        };
+      const found = psaFromPokeInvest(await pokeInvest.find(card));
+      if (found.status === "ok") {
+        return found;
       }
     } catch (error) {
       failure = errorMessage(error);
@@ -275,16 +291,17 @@ export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>)
   return candidates.find((candidate) => candidate && knownIds.has(candidate)) ?? null;
 }
 
-export function createNetworkSources(
+/** Finds catalog records, remembering each set's list. */
+export function createCatalogSource(
   minIntervalMs: number,
-  pokeInvest = createPokeInvestLookup(minIntervalMs),
-): CrawlSources {
+  live = false,
+): CrawlSources["fetchCatalogCard"] {
   const setBriefs = new Map<string, Promise<TcgdexCardBrief[]>>();
   let englishSetIds: Promise<Set<string>> | null = null;
 
   const loadEnglishSetIds = () => {
     if (!englishSetIds) {
-      englishSetIds = fetchTcgdex<Array<{ id: string }>>("en/sets", minIntervalMs).then((sets) => {
+      englishSetIds = fetchTcgdex<Array<{ id: string }>>("en/sets", minIntervalMs, live).then((sets) => {
         if (!sets?.length) {
           throw new Error("TCGdex returned no English set list");
         }
@@ -310,6 +327,7 @@ export function createNetworkSources(
         ? await fetchTcgdex<{ cards?: TcgdexCardBrief[] }>(
             `en/sets/${encodeURIComponent(id)}`,
             minIntervalMs,
+            live,
           )
         : null;
       return set?.cards ?? [];
@@ -320,20 +338,28 @@ export function createNetworkSources(
     return loading;
   };
 
+  return async (target) => {
+    const id =
+      target.language === "en"
+        ? (await englishBriefs(target.setId)).find((brief) => isSamePrint(target, brief))?.id
+        : target.cardId;
+    const card = id
+      ? await fetchTcgdex<TcgdexCardResponse>(
+          `${target.language}/cards/${encodeURIComponent(id)}`,
+          minIntervalMs,
+          live,
+        )
+      : null;
+    return card && isSamePrint(target, card) ? card : null;
+  };
+}
+
+export function createNetworkSources(
+  minIntervalMs: number,
+  pokeInvest = createPokeInvestLookup(minIntervalMs),
+): CrawlSources {
   return {
-    async fetchCatalogCard(target) {
-      const id =
-        target.language === "en"
-          ? (await englishBriefs(target.setId)).find((brief) => isSamePrint(target, brief))?.id
-          : target.cardId;
-      const card = id
-        ? await fetchTcgdex<TcgdexCardResponse>(
-            `${target.language}/cards/${encodeURIComponent(id)}`,
-            minIntervalMs,
-          )
-        : null;
-      return card && isSamePrint(target, card) ? card : null;
-    },
+    fetchCatalogCard: createCatalogSource(minIntervalMs),
     fetchPsa: createPsaSource(minIntervalMs, pokeInvest),
   };
 }
@@ -385,23 +411,26 @@ export async function crawlCard(
       target.language === "ja" ? resolveJapanesePrintedNameToEnglishSync(target.name) : undefined,
   });
   const quote = card.finish ? quoteFromTcgdexCard(catalog, card.finish, nowMs) : null;
-  if (!quote) {
-    return finish("unpriced", "No marketplace published a recent price for this finish");
+  // A print nobody sells raw right now can still have slab prices and counts.
+  const status: SnapshotStatus = quote ? "ok" : "unpriced";
+  const priceError = quote ? undefined : "No marketplace published a recent price for this finish";
+  if (quote) {
+    recordObservation(db, slug, {
+      observedOn: quote.asOf.slice(0, 10),
+      source: quote.source,
+      priceUsd: quote.priceUsd,
+    });
   }
-
-  recordObservation(db, slug, {
-    observedOn: quote.asOf.slice(0, 10),
-    source: quote.source,
-    priceUsd: quote.priceUsd,
-  });
-  const market: SnapshotMarket = {
-    finish: quote.finish,
-    priceUsd: quote.priceUsd,
-    source: quote.source,
-    asOf: quote.asOf,
-    weekMove: resolveWeekMove(quote, readObservations(db, slug)),
-    priceHistory: observedHistory(db, slug, quote.source),
-  };
+  const market: SnapshotMarket | undefined = quote
+    ? {
+        finish: quote.finish,
+        priceUsd: quote.priceUsd,
+        source: quote.source,
+        asOf: quote.asOf,
+        weekMove: resolveWeekMove(quote, readObservations(db, slug)),
+        priceHistory: observedHistory(db, slug, quote.source),
+      }
+    : undefined;
 
   const stored = readStoredPsa(db, slug, nowMs);
   const lookup: PsaLookup = isFreshTimestamp(stored?.fetchedAt, PSA_REFRESH_MS, nowMs)
@@ -424,15 +453,23 @@ export async function crawlCard(
   writeSnapshot(db, {
     ...base,
     catalogSlug: catalog.id ? canonicalSnapshotSlug(target.language, catalog.id) : undefined,
-    status: "ok",
+    status,
+    error: priceError,
     card,
     market,
-    momentumScore: cardMomentumScore(withSnapshotMarket(card, market)),
+    momentumScore: market ? cardMomentumScore(withSnapshotMarket(card, market)) : 0,
     psaStatus: lookup.status,
     psaError: lookup.error,
     psa,
   });
-  return { slug, name: target.name, status: "ok", market, psaStatus: lookup.status, error: lookup.error };
+  return {
+    slug,
+    name: target.name,
+    status,
+    market,
+    psaStatus: lookup.status,
+    error: priceError ?? lookup.error,
+  };
 }
 
 type SlabTarget = { slug: string; card: TcgCard };
@@ -467,7 +504,7 @@ export function selectSlabTargets(db: SnapshotDb, nowMs = Date.now()): SlabTarge
 export async function crawlSlabDetail(
   db: SnapshotDb,
   target: SlabTarget,
-  pokeInvest: PokeInvestLookup,
+  pokeInvest: Pick<PokeInvestLookup, "find" | "collect" | "canCollect">,
   nowMs = Date.now(),
 ): Promise<{ prices: boolean; census: boolean; sales: boolean } | null> {
   const stored = readStoredPsa(db, target.slug, nowMs);
@@ -529,7 +566,7 @@ export async function crawlSlabDetail(
 /** Spends the day's allowance on slab detail, one card at a time, and stops when it is used up. */
 export async function runSlabDetailCrawl(
   db: SnapshotDb,
-  pokeInvest: PokeInvestLookup,
+  pokeInvest: Pick<PokeInvestLookup, "find" | "collect" | "canCollect">,
   options: {
     max: number;
     signal?: AbortSignal;

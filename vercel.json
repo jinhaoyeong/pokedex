@@ -1,5 +1,7 @@
 {
-  "regions": ["sin1"],
+  "regions": [
+    "sin1"
+  ],
   "functions": {
     "src/app/api/visual-search/route.ts": {
       "includeFiles": "data/scan-visual-*",
@@ -7,12 +9,19 @@
     },
     "src/app/api/cron/warm-search/route.ts": {
       "maxDuration": 60
+    },
+    "src/app/api/cron/refresh-prices/route.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
     {
       "path": "/api/cron/warm-search",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/refresh-prices",
+      "schedule": "0 21 * * *"
     }
   ]
 }

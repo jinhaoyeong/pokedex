@@ -50,6 +50,10 @@ export type StoredSnapshot = {
   card: TcgCard;
   market: SnapshotMarket | null;
   psa: SnapshotPsa | null;
+  /** Last time the raw price was looked up, whether or not one was found. */
+  updatedAt: string | null;
+  /** Last time a slab source answered, even with nothing. Null: never asked, or it failed. */
+  psaCheckedAt: string | null;
 };
 
 export type SnapshotDb = InstanceType<typeof Database>;
@@ -62,7 +66,13 @@ type SnapshotRow = {
   price_as_of: string | null;
   psa_json: string | null;
   psa_fetched_at: string | null;
+  updated_at: string | null;
+  psa_checked_at: string | null;
 };
+
+/** A source that answered counts as checked; one that refused or failed does not. */
+export const PSA_CHECKED_AT_SQL =
+  "CASE WHEN psa_status = 'no_match' THEN attempted_at ELSE psa_fetched_at END";
 
 export function marketSnapshotDbPath() {
   return (
@@ -287,6 +297,8 @@ export function toStoredSnapshot(
     priceAsOf: string | null;
     psa: SnapshotPsa | null;
     psaFetchedAt: string | null;
+    updatedAt: string | null;
+    psaCheckedAt: string | null;
   },
   nowMs: number,
 ): StoredSnapshot | null {
@@ -295,6 +307,8 @@ export function toStoredSnapshot(
         card: row.card,
         market: isFreshTimestamp(row.priceAsOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs) ? row.market : null,
         psa: isFreshTimestamp(row.psaFetchedAt, SNAPSHOT_PSA_MAX_AGE_MS, nowMs) ? row.psa : null,
+        updatedAt: row.updatedAt,
+        psaCheckedAt: row.psaCheckedAt,
       }
     : null;
 }
@@ -307,21 +321,28 @@ function rowToSnapshot(row: SnapshotRow, nowMs: number): StoredSnapshot | null {
       priceAsOf: row.price_as_of,
       psa: parseJson(row.psa_json),
       psaFetchedAt: row.psa_fetched_at,
+      updatedAt: row.updated_at,
+      psaCheckedAt: row.psa_checked_at,
     },
     nowMs,
   );
 }
 
 const SNAPSHOT_COLUMNS =
-  "slug, catalog_slug, card_json, market_json, price_as_of, psa_json, psa_fetched_at";
+  `slug, catalog_slug, card_json, market_json, price_as_of, psa_json, psa_fetched_at,
+   updated_at, ${PSA_CHECKED_AT_SQL} AS psa_checked_at`;
 
 /**
  * Keyed by the slug that was asked for. The same print is linked as `sv8-247`
  * or, when a page came from TCGdex, as `sv08-247`; both find the stored row.
  */
-export function readSnapshots(slugs: string[], nowMs = Date.now()): Map<string, StoredSnapshot> {
+export function readSnapshots(
+  slugs: string[],
+  nowMs = Date.now(),
+  source: SnapshotDb | null = getSnapshotReader(),
+): Map<string, StoredSnapshot> {
   const found = new Map<string, StoredSnapshot>();
-  const db = slugs.length ? getSnapshotReader() : null;
+  const db = slugs.length ? source : null;
   if (!db) {
     return found;
   }

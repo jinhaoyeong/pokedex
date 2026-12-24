@@ -1,10 +1,15 @@
+import { ListCardImage } from "@/components/card/list-card-image";
+import { formatCardDisplayName } from "@/lib/card-display-name";
+import type { TcgCard } from "@/types/pokemon";
+
 /**
- * The route-level fallback, shown while the card record resolves. It states
+ * The route-level fallback, shown while the card record resolves, and with
+ * `card` while the prices of a known card are being looked up. It states
  * the same shapes the page settles into — a record sheet, then the three
  * market instruments — rather than three pulsing rounded boxes in the old
  * glass-card style the page itself no longer uses.
  */
-export function CardDetailSkeleton() {
+export function CardDetailSkeleton({ card }: { card?: TcgCard }) {
   return (
     <main
       className="app-main app-frame card-detail-main flex w-full flex-col gap-8 pb-8 sm:gap-10 sm:pb-10"
@@ -23,11 +28,35 @@ export function CardDetailSkeleton() {
         </header>
         <div className="cd-body">
           <div className="cd-art-col">
-            <div className="cd-art mx-skeleton-plate" />
+            {card ? (
+              <div className="cd-art relative overflow-hidden">
+                <ListCardImage
+                  src={card.image}
+                  alt={formatCardDisplayName(card)}
+                  priority
+                  setCode={card.setCode}
+                  number={card.collectorNumber}
+                />
+              </div>
+            ) : (
+              <div className="cd-art mx-skeleton-plate" />
+            )}
           </div>
           <div className="cd-main">
-            <span className="mx-skeleton-bar w-32" />
-            <span className="mx-skeleton-bar mx-skeleton-bar--lg mt-4 w-2/3" />
+            {card ? (
+              <>
+                <p className="cd-set-line">
+                  {card.setName} #{card.collectorNumber}
+                </p>
+                <h1 className="cd-title">{formatCardDisplayName(card)}</h1>
+                <p className="cd-subtitle">Getting live prices…</p>
+              </>
+            ) : (
+              <>
+                <span className="mx-skeleton-bar w-32" />
+                <span className="mx-skeleton-bar mx-skeleton-bar--lg mt-4 w-2/3" />
+              </>
+            )}
             <span className="mx-skeleton-bar mt-6 w-full" />
           </div>
         </div>

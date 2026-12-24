@@ -3,9 +3,9 @@ import "server-only";
 import { collapseSearchResultEditions } from "@/lib/card-finish";
 import { mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
 import {
+  applySnapshotMarket,
   isFreshTimestamp,
   withSnapshotMarket,
-  type SnapshotMarket,
   type SnapshotPsa,
 } from "@/lib/market/market-snapshot";
 import { loadMomentumSnapshots, loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
@@ -54,24 +54,6 @@ export async function getSnapshotTrendingResponse(
 
   const ranked = rankSearchResultsByTrending(collapseSearchResultEditions(results));
   return pageTrendingSearchResults(ranked, page, SEARCH_PAGE_SIZE);
-}
-
-/**
- * A stored catalog price replaces another catalog price, never one already
- * backed by guides or sold comps. Those cards only gain the 7-day move.
- */
-function applySnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
-  const hasStrongerPrice =
-    card.marketPriceUsd > 0 &&
-    card.priceConsensus?.sources.some(
-      (source) => source.value > 0 && source.evidenceType !== "catalog",
-    );
-  if (!hasStrongerPrice) {
-    return withSnapshotMarket(card, market);
-  }
-  return !card.finish || card.finish === market.finish
-    ? { ...card, weekMove: market.weekMove }
-    : card;
 }
 
 /** Adds stored raw prices and 7-day moves to search and set-browse tiles. */

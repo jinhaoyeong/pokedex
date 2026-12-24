@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { SearchResults } from "@/components/search/search-results";
+import { useLiveTilePrices } from "@/hooks/use-live-tile-prices";
 import { applyEditionFilterToSearchResponse } from "@/lib/card-finish";
 import {
   makeClientSearchCacheKey,
@@ -150,10 +151,14 @@ export function SearchResultsLiveRefresh({
     isLiveTrendingMatchReason(result.matchReason),
   );
 
+  // The landing already ranks stored prices, so only searches and sets look up more.
+  const live = useLiveTilePrices(response.results, Boolean(query.trim() || setFilter.trim()));
+
   return (
     <SearchResults
       heading={heading}
-      results={response.results}
+      results={live.results}
+      pendingPrices={live.pending}
       query={query}
       sort={sort}
       summary={liveMomentum ? "Ranked by 7-day market momentum" : summary}

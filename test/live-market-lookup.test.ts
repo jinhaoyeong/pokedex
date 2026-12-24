@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after, beforeEach, type TestContext } from "node:test";
+
+import { lookUpTilePrices } from "../src/lib/market/live-market-lookup.server";
+import { openMarketSnapshotDb, readSnapshots } from "../src/lib/market/market-snapshot-store.server";
+import { withStoredMarket } from "../src/lib/market/stored-card-market.server";
+import type { TcgCard } from "../src/types/pokemon";
+
+delete process.env.DATABASE_URL;
+delete process.env.POKEINVEST_API_KEY;
+delete process.env.LIVE_MARKET_LOOKUPS;
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "live-lookup-"));
+let run = 0;
+beforeEach(() => {
+  run += 1;
+  process.env.MARKET_SNAPSHOT_DB_PATH = path.join(tempDir, `snapshots-${run}.sqlite`);
+  openMarketSnapshotDb().close();
+});
+after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+function pageCard(number: string, name: string): TcgCard {
+  return {
+    id: `sv8-${number}`,
+    slug: `sv8-${number}`,
+    language: "en",
+    name,
+    collectorNumber: number,
+    rarity: "Special Illustration Rare",
+    supertype: "Pokémon",
+    types: [],
+    setId: "sv8",
+    setCode: "SV8",
+    setName: "Surging Sparks",
+    setPrintedTotal: 191,
+    image: "https://images.pokemontcg.io/sv8/1.png",
+    marketPriceUsd: 12,
+    psaPopulation: { status: "pending", totalCertified: null, grades: [], source: "", note: "" },
+    priceHistory: [],
+    gradedPrices: [],
+    recentSales: [],
+    sources: [],
+  } as unknown as TcgCard;
+}
+
+type Print = { number: string; name: string };
+
+/** Both sources, answering for the given prints. `slabs` false: PokeInvest's day is used up. */
+function mockSources(t: TestContext, prints: Print[], slabs = true) {
+  const asked: string[] = [];
+  const id = (number: string) => `pi_${number}`;
+  t.mock.method(globalThis, "fetch", async (input: string | URL) => {
+    const url = new URL(String(input));
+    asked.push(url.pathname);
+    if (url.pathname.endsWith("/en/sets")) {
+      return Response.json([{ id: "sv08" }]);
+    }
+    if (url.pathname.endsWith("/en/sets/sv08")) {
+      return Response.json({
+        cards: ["238", "239", "240", "241", "242"].map((localId) => ({
+          id: `sv08-${localId}`,
+          localId,
+          name: { "238": "Pikachu ex", "239": "Milotic ex" }[localId] ?? "Hydreigon ex",
+        })),
+      });
+    }
+    const print = prints.find(({ number }) => url.pathname.endsWith(`/sv08-${number}`));
+    if (print) {
+      return Response.json({
+        id: `sv08-${print.number}`,
+        localId: print.number,
+        name: print.name,
+        variants: { holo: true },
+        set: { id: "sv08", name: "Surging Sparks", cardCount: { official: 191, total: 252 } },
+        pricing: {
+          tcgplayer: {
+            unit: "USD",
+            updated: new Date().toISOString(),
+            holofoil: { marketPrice: 120 },
+          },
+        },
+      });
+    }
+    if (url.hostname !== "www.pokeinvest.io") {
+      return new Response(null, { status: 404 });
+    }
+    if (!slabs) {
+      return Response.json({ error: "limit" }, { status: 429, headers: { "retry-after": "3600" } });
+    }
+    if (url.pathname === "/api/search") {
+      return Response.json({
+        cards: prints.map(({ number, name }) => ({
+          id: id(number),
+          name: `${name} #${number}`,
+          number,
+          set: "Surging Sparks",
+          type: "card",
+          psa_10_usd: 480,
+          psa_population: 1000,
+        })),
+      });
+    }
+    const wanted = url.searchParams.get("q") ?? url.pathname.split("/").at(-1)!;
+    return Response.json({
+      pokeinvest_id: wanted,
+      card: { id: wanted },
+      graded: [
+        { grader: "PSA", grade: "10", median_usd: 500 },
+        { grader: "PSA", grade: "9", median_usd: 150 },
+        { grader: "PSA", grade: "8", median_usd: 90 },
+      ],
+      population: { psa_10: 760, psa_9: 200, psa_8: 40, total: 1000 },
+      sales: [],
+    });
+  });
+  return asked;
+}
+
+const slabRows = (card: TcgCard) => card.gradedPrices.filter((price) => price.grade !== "Ungraded");
+
+test("opening a card nobody looked up shows every grade at once, and only the first visit asks", async (t) => {
+  const asked = mockSources(t, [{ number: "238", name: "Pikachu ex" }]);
+  const card = pageCard("238", "Pikachu ex");
+
+  const first = await withStoredMarket(card);
+  assert.equal(first.complete, false);
+  assert.deepEqual(slabRows(first.card), [], "no estimate may stand in while the lookup runs");
+
+  const shown = await first.lookUp!();
+  assert.equal(shown.complete, true);
+  assert.equal(shown.card.marketPriceUsd, 120);
+  assert.deepEqual(
+    ["PSA 10", "PSA 9", "PSA 8"].map(
+      (grade) => slabRows(shown.card).find((price) => price.grade === grade)?.value,
+    ),
+    [500, 150, 90],
+  );
+  assert.equal(shown.card.psaPopulation.totalCertified, 1000);
+  assert.ok(slabRows(shown.card).every((price) => price.evidenceType !== "estimate"));
+
+  const requests = asked.length;
+  const second = await withStoredMarket(card);
+  assert.equal(second.lookUp, undefined);
+  assert.equal(second.card.marketPriceUsd, 120);
+  assert.equal(slabRows(second.card).length, slabRows(shown.card).length);
+  assert.equal(asked.length, requests);
+});
+
+test("a page of results looks up only what is not stored, with one slab search", async (t) => {
+  const asked = mockSources(t, [{ number: "239", name: "Milotic ex" }]);
+  await (await withStoredMarket(pageCard("239", "Milotic ex"))).lookUp!();
+  asked.length = 0;
+
+  const prices = await lookUpTilePrices(["sv8-239"]);
+  assert.equal(prices["sv8-239"]?.priceUsd, 120);
+  assert.deepEqual(asked, []);
+});
+
+test("once the day's allowance is used up, the live price still comes and nothing waits for slabs", async (t) => {
+  const asked = mockSources(t, [{ number: "240", name: "Hydreigon ex" }, { number: "241", name: "Hydreigon ex" }], false);
+  const refused = await (await withStoredMarket(pageCard("240", "Hydreigon ex"))).lookUp!();
+  assert.equal(refused.complete, true);
+  assert.equal(refused.card.marketPriceUsd, 120);
+  assert.ok(slabRows(refused.card).every((price) => price.evidenceType === "estimate"));
+  assert.equal(asked.filter((pathname) => pathname === "/api/search").length, 1);
+
+  // The next card asks for its raw price only.
+  asked.length = 0;
+  const next = await (await withStoredMarket(pageCard("241", "Hydreigon ex"))).lookUp!();
+  assert.equal(next.card.marketPriceUsd, 120);
+  assert.equal(asked.some((pathname) => pathname.startsWith("/api/")), false);
+  // A refusal is not an answer: the card is asked about again when there is allowance.
+  assert.equal(readSnapshots(["sv8-241"]).get("sv8-241")?.psaCheckedAt, null);
+
+  // And with the raw price stored, its page does not wait for anything.
+  assert.equal((await withStoredMarket(pageCard("241", "Hydreigon ex"))).lookUp, undefined);
+});

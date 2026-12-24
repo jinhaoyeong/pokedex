@@ -46,6 +46,8 @@ const DAY_MS = 86_400_000;
 const NOW = Date.now();
 const iso = (daysAgo: number) => new Date(NOW - daysAgo * DAY_MS).toISOString();
 
+// Stored rows only: live lookups have their own tests.
+process.env.LIVE_MARKET_LOOKUPS = "false";
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "market-snapshot-"));
 const openDbs: SnapshotDb[] = [];
 let run = 0;
@@ -317,6 +319,7 @@ function fakePokeInvest(calls: number): PokeInvestLookup & { found: string[] } {
   const take = <T>(answer: T) => (calls > 0 ? ((calls -= 1), answer) : null);
   return {
     found,
+    searchCards: async () => [],
     find: async (card) => {
       found.push(card.slug);
       return { id: "pi_1", name: "Pikachu ex #238", number: "238", set: "Surging Sparks", type: "card" };

@@ -100,10 +100,12 @@ function SearchResultTile({
   result,
   index,
   showMomentum,
+  pricePending,
 }: {
   result: SearchResult;
   index: number;
   showMomentum: boolean;
+  pricePending: boolean;
 }) {
   const title = formatCardDisplayName(result.card);
   const displayPriceUsd = displayableListPriceUsd(result.card);
@@ -165,7 +167,7 @@ function SearchResultTile({
                 title={`${finish.label} market for this print`}
               >
                 {finishShortLabel(finish.id)}
-                {finish.ungradedUsd > 0
+                {finish.ungradedUsd > 0 && !pricePending
                   ? ` $${finish.ungradedUsd.toFixed(finish.ungradedUsd >= 100 ? 0 : 2)}`
                   : ""}
               </Link>
@@ -192,7 +194,12 @@ function SearchResultTile({
       </div>
       <div className="search-result-rule" aria-hidden="true" />
       <div className="search-result-market">
-        {showPrice ? (
+        {pricePending ? (
+          <div aria-label="Getting live price" aria-busy="true">
+            <p className="search-result-market-label">Market</p>
+            <span className="mx-skeleton-bar w-16" />
+          </div>
+        ) : showPrice ? (
           <>
             <p className="search-result-market-label">Market</p>
             <div className="search-result-price-row">
@@ -225,6 +232,7 @@ export function SearchResults({
   summary,
   totalCount,
   notice,
+  pendingPrices,
 }: {
   heading?: string;
   results: SearchResult[];
@@ -233,6 +241,8 @@ export function SearchResults({
   summary?: string;
   totalCount: number | null;
   notice?: string;
+  /** Slugs whose live price is still being looked up. */
+  pendingPrices?: ReadonlySet<string>;
 }) {
   const { ref: resultsRef, phase: resultsPhase } = usePrintOnView<HTMLElement>();
   const summaryLine =
@@ -294,6 +304,7 @@ export function SearchResults({
                 result={result}
                 index={index}
                 showMomentum={showMomentum}
+                pricePending={pendingPrices?.has(result.card.slug) ?? false}
               />
             );
           })}

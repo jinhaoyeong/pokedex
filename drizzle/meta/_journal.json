@@ -113,6 +113,13 @@
       "when": 1788556800000,
       "tag": "0015_market_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1788643200000,
+      "tag": "0016_live_market_lookups",
+      "breakpoints": true
     }
   ]
 }

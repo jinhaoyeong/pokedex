@@ -115,8 +115,28 @@ export type PokeInvestDetail = {
   sales: PokeInvestSales | null;
 };
 
+/**
+ * Limits for lookups made while a visitor waits. Many server instances share one
+ * day's allowance, so each request asks for permission first, and a refusal is
+ * reported so that every instance stops.
+ */
+export type LivePokeInvest = {
+  timeoutMs: number;
+  take: (allowance: PokeInvestAllowance) => Promise<boolean>;
+  refused: (allowance: PokeInvestAllowance, retryAfterMs: number | null) => Promise<void>;
+};
+
+export type PokeInvestAllowance = "search" | "answers" | "calls";
+
 /** The day's (or month's) allowance for this kind of request is used up. */
-class PokeInvestAllowanceError extends Error {}
+class PokeInvestAllowanceError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number | null,
+  ) {
+    super(message);
+  }
+}
 
 function normalizeSet(value: string) {
   return value
@@ -382,15 +402,21 @@ export function readPokeInvestPsa(
   };
 }
 
-async function request<T>(pathname: string, minIntervalMs: number): Promise<T | null> {
+async function request<T>(
+  pathname: string,
+  minIntervalMs: number,
+  live?: LivePokeInvest,
+): Promise<T | null> {
   const key = process.env.POKEINVEST_API_KEY?.trim();
   return runGovernedHostRequest(
     HOST,
-    { minIntervalMs: Math.max(minIntervalMs, MIN_INTERVAL_MS) },
+    live
+      ? { minIntervalMs: 0, bypassQueue: true }
+      : { minIntervalMs: Math.max(minIntervalMs, MIN_INTERVAL_MS) },
     async () => {
       const response = await fetch(`${POKEINVEST_URL}/api/${pathname}`, {
         headers: { "User-Agent": CRAWLER_USER_AGENT, ...(key ? { "X-API-Key": key } : {}) },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(live?.timeoutMs ?? TIMEOUT_MS),
       }).catch((error) => {
         recordHostFailure(HOST, { threshold: 5, cooldownMs: 5 * 60_000 });
         throw error;
@@ -399,7 +425,11 @@ async function request<T>(pathname: string, minIntervalMs: number): Promise<T | 
         return null;
       }
       if (response.status === 429) {
-        throw new PokeInvestAllowanceError("PokeInvest call allowance is used up");
+        const seconds = Number(response.headers.get("retry-after") ?? "");
+        throw new PokeInvestAllowanceError(
+          "PokeInvest call allowance is used up",
+          seconds > 0 ? seconds * 1_000 : null,
+        );
       }
       if (!response.ok) {
         const refused = [401, 403].includes(response.status);
@@ -414,26 +444,45 @@ async function request<T>(pathname: string, minIntervalMs: number): Promise<T | 
   );
 }
 
+function setSearchQuery(card: TcgCard) {
+  return `${card.language === "ja" ? "Japanese " : ""}${card.setEnglishName}`;
+}
+
+/** The search that names one print, or null when too little is known about it. */
+export function exactSearchQuery(card: TcgCard): string | null {
+  const name = card.language === "en" ? card.name : card.englishName;
+  const number = card.collectorNumber.replace(/^0+(?=\d)/, "");
+  return card.setEnglishName
+    ? [name, setSearchQuery(card), number].filter(Boolean).join(" ")
+    : null;
+}
+
 /** One lookup per crawl run, so sets are searched once and a spent allowance is asked about once. */
 export function createPokeInvestLookup(
   minIntervalMs: number,
   /** Every card we index in this card's set, needed only to check a set's numbering. */
   printsInSet: (card: TcgCard) => SetPrint[] = () => [],
+  live?: LivePokeInvest,
 ) {
-  const spent = { search: false, answers: false, calls: false };
+  const spent: Record<PokeInvestAllowance, boolean> = { search: false, answers: false, calls: false };
   const sets = new Map<string, Promise<PokeInvestSearchCard[]>>();
 
-  const ask = async <T>(allowance: keyof typeof spent, pathname: string) => {
+  const ask = async <T>(allowance: PokeInvestAllowance, pathname: string) => {
     if (spent[allowance]) {
       return null;
     }
+    if (live && !(await live.take(allowance))) {
+      spent[allowance] = true;
+      return null;
+    }
     try {
-      return await request<T>(pathname, minIntervalMs);
+      return await request<T>(pathname, minIntervalMs, live);
     } catch (error) {
       if (!(error instanceof PokeInvestAllowanceError)) {
         throw error;
       }
       spent[allowance] = true;
+      await live?.refused(allowance, error.retryAfterMs);
       return null;
     }
   };
@@ -483,20 +532,24 @@ export function createPokeInvestLookup(
   };
 
   return {
+    /** The answer to one search, for matching several cards against it. */
+    searchCards: search,
+
     async find(card: TcgCard): Promise<PokeInvestSearchCard | null> {
-      if (!card.setEnglishName) {
+      const query = exactSearchQuery(card);
+      if (!query) {
         return null;
       }
-      const setQuery = `${card.language === "ja" ? "Japanese " : ""}${card.setEnglishName}`;
-      const known = await searchSet(setQuery);
+      const name = card.language === "en" ? card.name : card.englishName;
+      // Searching the whole set first pays off when a crawl goes on to its other
+      // cards. For one card with a name, the exact search alone is faster.
+      const known = live && name ? [] : await searchSet(setSearchQuery(card));
       const inSet = matchPokeInvestCard(card, known);
       if (inSet) {
         return inSet;
       }
 
-      const name = card.language === "en" ? card.name : card.englishName;
-      const number = card.collectorNumber.replace(/^0+(?=\d)/, "");
-      const results = await search([name, setQuery, number].filter(Boolean).join(" "));
+      const results = await search(query);
       return matchPokeInvestCard(
         card,
         results,
@@ -506,6 +559,17 @@ export function createPokeInvestLookup(
 
     /** Asks only for the parts that are due, and only while there is an allowance for them. */
     async collect(match: Pick<PokeInvestMatch, "id">, due: PokeInvestParts): Promise<PokeInvestDetail> {
+      if (live) {
+        // A visitor is waiting, and one slow part must not cost the others.
+        const [census, sales, answer] = await Promise.all([
+          due.census ? detail<PokeInvestPopulation>("population", match.id).catch(() => null) : null,
+          due.sales
+            ? detail<PokeInvestSales>("sales", match.id, `?days=${SALES_DAYS}&limit=${SALES_LIMIT}`).catch(() => null)
+            : null,
+          due.prices ? prices(match.id).catch(() => null) : null,
+        ]);
+        return { census, sales, prices: answer };
+      }
       return {
         census: due.census ? await detail<PokeInvestPopulation>("population", match.id) : null,
         sales: due.sales
