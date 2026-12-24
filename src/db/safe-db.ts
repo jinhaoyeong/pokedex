@@ -43,6 +43,15 @@ class CacheDbTimeout extends Error {
   }
 }
 
+/**
+ * Postgres answered that this table does not exist: the code was deployed before
+ * its migration ran. Only this read is lost; the tables that do exist still work.
+ */
+function isMissingTable(error: unknown) {
+  const { code, cause } = (error ?? {}) as { code?: string; cause?: { code?: string } };
+  return (cause?.code ?? code) === "42P01";
+}
+
 function operationTimeout(ms: number): Promise<never> {
   return new Promise((_, reject) => {
     const timer = setTimeout(() => reject(new CacheDbTimeout()), ms);
@@ -85,7 +94,7 @@ export async function withCacheDb<T>(
       operationTimeout(options.timeoutMs ?? OPERATION_TIMEOUT_MS),
     ]);
   } catch (error) {
-    if (!(error instanceof CacheDbTimeout)) {
+    if (!(error instanceof CacheDbTimeout) && !isMissingTable(error)) {
       unavailableAt = Date.now();
     }
     return null;
