@@ -178,3 +178,31 @@ test("once the day's allowance is used up, the live price still comes and nothin
   // And with the raw price stored, its page does not wait for anything.
   assert.equal((await withStoredMarket(pageCard("241", "Hydreigon ex"))).lookUp, undefined);
 });
+
+test("a Japanese card is not looked up, or marked as checked, while its English name cannot be known", async (t) => {
+  const asked = mockSources(t, [{ number: "201", name: "Charizard ex" }]);
+  // The live site has no names file, and here no database to read the list from.
+  const names = globalThis as { __pokedexNamesSqlite?: unknown };
+  const opened = names.__pokedexNamesSqlite;
+  names.__pokedexNamesSqlite = undefined;
+  t.after(() => {
+    names.__pokedexNamesSqlite = opened;
+  });
+  const exists = fs.existsSync;
+  t.mock.method(fs, "existsSync", (file: fs.PathLike) =>
+    String(file).endsWith("pokemon-names.sqlite") ? false : exists(file),
+  );
+
+  const slug = "ja--SV2a-201";
+  const market = await withStoredMarket({
+    ...pageCard("201", "リザードンex"),
+    id: "SV2a-201",
+    slug,
+    language: "ja",
+    setId: "SV2a",
+  });
+  assert.equal(market.lookUp, undefined);
+  await lookUpTilePrices([slug]);
+  assert.deepEqual(asked, []);
+  assert.equal(readSnapshots([slug]).size, 0);
+});

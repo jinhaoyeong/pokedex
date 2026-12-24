@@ -46,7 +46,10 @@ import {
   type PokeInvestSearchCard,
   type SetPrint,
 } from "@/lib/market/pokeinvest-provider";
-import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
+import {
+  loadJapaneseNames,
+  resolveJapanesePrintedNameToEnglishSync,
+} from "@/lib/pokemon-name-db.server";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
 import { cardMomentumScore } from "@/lib/trending";
 import type { CardLanguageCode, TcgCard } from "@/types/pokemon";
@@ -242,11 +245,32 @@ async function saveLookup(db: SnapshotDb) {
 
 type Due = { price: boolean; psa: boolean; detail: boolean };
 
+/**
+ * Slab listings are in English, so a Japanese card can only be told apart with
+ * the names list. Without it a lookup would find nothing and store that as the
+ * answer, or drop an English name the row already has.
+ */
+async function canMatch(language: CardLanguageCode | undefined) {
+  return language !== "ja" || (await loadJapaneseNames());
+}
+
+/** Checked while its English name was unknown, which has since been learned. */
+function wasCheckedWithoutName(card: TcgCard | undefined) {
+  return (
+    card?.language === "ja" &&
+    !card.englishName &&
+    Boolean(resolveJapanesePrintedNameToEnglishSync(card.localizedName ?? card.name))
+  );
+}
+
 function missingParts(stored: StoredSnapshot | undefined, nowMs: number): Due {
   const { market, psa } = stored ?? {};
   return {
     price: !market && !isFreshTimestamp(stored?.updatedAt, PRICE_REFRESH_MS, nowMs),
-    psa: !psa && !isFreshTimestamp(stored?.psaCheckedAt, PSA_REFRESH_MS, nowMs),
+    psa:
+      !psa &&
+      (!isFreshTimestamp(stored?.psaCheckedAt, PSA_REFRESH_MS, nowMs) ||
+        wasCheckedWithoutName(stored?.card)),
     detail:
       Boolean(psa) &&
       !psa?.pricesAt &&
@@ -271,6 +295,9 @@ async function runCardLookup(
   card: TcgCard,
   stored: StoredSnapshot | undefined,
 ): Promise<StoredSnapshot | null> {
+  if (!(await canMatch(target.language))) {
+    throw new Error("The Japanese names list is not available");
+  }
   const nowMs = Date.now();
   const missing = missingParts(stored, nowMs);
   const stale = stored ? staleParts(stored, nowMs) : missing;
@@ -278,9 +305,10 @@ async function runCardLookup(
   // The page usually knows enough to search for slabs while the catalog is still
   // confirming the print. The match itself is made against the confirmed one.
   const setEnglishName = card.setEnglishName ?? (card.language === "en" ? card.setName : undefined);
+  const englishName = card.englishName ?? resolveJapanesePrintedNameToEnglishSync(target.name);
   const guess =
-    (missing.psa || stale.psa) && (card.language === "en" || card.englishName)
-      ? exactSearchQuery({ ...card, setEnglishName })
+    (missing.psa || stale.psa) && (card.language === "en" || englishName)
+      ? exactSearchQuery({ ...card, englishName, setEnglishName })
       : null;
   const guessed = guess ? pokeInvest.searchCards(guess) : null;
   guessed?.catch(() => undefined);
@@ -350,11 +378,14 @@ async function canLookUp(card: TcgCard, due: Due, nowMs: number) {
  * never collected and can be now. Prices that turned up later would look like
  * corrections.
  */
-export function isCardLookupDue(
+export async function isCardLookupDue(
   card: TcgCard,
   stored: StoredSnapshot | undefined,
   nowMs = Date.now(),
 ): Promise<boolean> {
+  if (!(await canMatch(card.language))) {
+    return false;
+  }
   return canLookUp(stored?.card ?? card, missingParts(stored, nowMs), nowMs);
 }
 
@@ -464,7 +495,10 @@ export async function lookUpTilePrices(
   waitMs = WAIT_MS,
 ): Promise<Record<string, SnapshotMarket>> {
   const nowMs = Date.now();
-  const stored = await loadSnapshots(slugs, { nowMs, timeoutMs: 2_000 });
+  const [stored, hasNames] = await Promise.all([
+    loadSnapshots(slugs, { nowMs, timeoutMs: 2_000 }),
+    canMatch(slugs.some((slug) => slug.startsWith("ja--")) ? "ja" : "en"),
+  ]);
   if (!stored) {
     return {};
   }
@@ -479,6 +513,7 @@ export async function lookUpTilePrices(
   }
 
   const isDue = (slug: string) =>
+    (hasNames || !slug.startsWith("ja--")) &&
     (skipUntil.get(slug) ?? 0) <= nowMs &&
     !isFreshTimestamp(stored.get(slug)?.updatedAt, PRICE_REFRESH_MS, nowMs);
   const due = slugs.filter(isDue);
@@ -549,6 +584,7 @@ export async function refreshStoredPrices({ forMs, movers = 120 }: { forMs: numb
   const startedAt = Date.now();
   const cutoff = new Date(startedAt - PRICE_REFRESH_MS);
   const due = and(isNotNull(marketSnapshots.cardJson), lt(marketSnapshots.updatedAt, cutoff));
+  const hasNames = await canMatch("ja");
   const rows = await withCacheDb(
     async (db) => {
       const columns = { slug: marketSnapshots.slug };
@@ -578,7 +614,7 @@ export async function refreshStoredPrices({ forMs, movers = 120 }: { forMs: numb
     const stored = await loadSnapshots(rows.slice(start, start + BATCH), { timeoutMs: SAVE_TIMEOUT_MS });
     const jobs = [...new Set(stored?.values() ?? [])].flatMap((snapshot) => {
       const target = targetFromCard(snapshot.card);
-      return target ? [{ target, snapshot }] : [];
+      return target && (hasNames || target.language !== "ja") ? [{ target, snapshot }] : [];
     });
     const db = openLookupDb(jobs.map((job) => job.snapshot));
     try {

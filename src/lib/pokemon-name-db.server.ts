@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { and, count, eq, like, or, sql } from "drizzle-orm";
 
 import { getDb, isDatabaseConfigured } from "@/db/client";
+import { withCacheDb } from "@/db/safe-db";
 import { pokemonNamesDict } from "@/db/schema";
 import { JAPANESE_CARD_NAME_OVERRIDES, parseJapaneseCardNameAffixes } from "@/lib/japanese-name-overrides";
 import type { CardLanguageCode } from "@/types/pokemon";
@@ -66,14 +67,74 @@ function getLocalNamesSqlite(): SqliteNamesDb | null {
   }
 }
 
+type JapaneseNames = {
+  overrides: Map<string, string>;
+  species: Map<string, string>;
+  /** Longest first, so Mewtwo is not read as Mew. */
+  list: Array<{ japanese: string; english: string }>;
+};
+
+let japaneseNames: JapaneseNames | null = null;
+let loadingJapaneseNames: Promise<boolean> | null = null;
+
+/**
+ * Makes the synchronous Japanese lookups below work on a server that has no
+ * local names file, by reading the same list from Postgres once. False when
+ * neither is available, and then nothing may be concluded from a missing name.
+ */
+export async function loadJapaneseNames(): Promise<boolean> {
+  if (japaneseNames || getLocalNamesSqlite()) {
+    return true;
+  }
+  loadingJapaneseNames ??= withCacheDb((db) =>
+    db
+      .select({
+        kind: pokemonNamesDict.kind,
+        japanese: pokemonNamesDict.localizedName,
+        normalized: pokemonNamesDict.localizedNormalized,
+        english: pokemonNamesDict.englishName,
+        englishNormalized: pokemonNamesDict.englishNormalized,
+      })
+      .from(pokemonNamesDict)
+      .where(eq(pokemonNamesDict.appLanguage, "ja")),
+  )
+    .then((rows) => {
+      const species = (rows ?? []).filter((row) => row.kind === "species");
+      if (!species.length) {
+        return false;
+      }
+      const byName = (kind: string) =>
+        new Map(
+          rows!.filter((row) => row.kind === kind).map((row) => [row.normalized, row.english]),
+        );
+      japaneseNames = {
+        overrides: byName("override"),
+        // Some Japanese catalog records carry the English name.
+        species: new Map([
+          ...species.map((row) => [row.englishNormalized, row.english] as const),
+          ...byName("species"),
+        ]),
+        list: species
+          .map(({ japanese, english }) => ({ japanese, english }))
+          .sort((left, right) => right.japanese.length - left.japanese.length),
+      };
+      return true;
+    })
+    .finally(() => {
+      loadingJapaneseNames = null;
+    });
+  return loadingJapaneseNames;
+}
+
 function lookupOverrideFromSqlite(
   localizedName: string,
   language?: CardLanguageCode,
 ): string | null {
-  const db = getLocalNamesSqlite();
-  if (!db) return null;
-
   const normalized = normalizeForSearch(localizedName);
+  const db = getLocalNamesSqlite();
+  if (!db) {
+    return (language === "ja" && japaneseNames?.overrides.get(normalized)) || null;
+  }
 
   try {
     if (language) {
@@ -133,10 +194,11 @@ function lookupSpeciesEnglishNameFromSqlite(
   localizedName: string,
   language?: CardLanguageCode,
 ): string | null {
-  const db = getLocalNamesSqlite();
-  if (!db) return null;
-
   const normalized = normalizeForSearch(localizedName);
+  const db = getLocalNamesSqlite();
+  if (!db) {
+    return (language === "ja" && japaneseNames?.species.get(normalized)) || null;
+  }
 
   try {
     const row = db
@@ -245,7 +307,7 @@ function loadSpeciesNames() {
   }
   const db = getLocalNamesSqlite();
   if (!db) {
-    return [];
+    return japaneseNames?.list ?? [];
   }
   try {
     const rows = db
@@ -294,7 +356,10 @@ export function compareSpecies(
   return printed === titled ? "same" : "different";
 }
 
-/** Local-only JP→EN name resolve for search tiles. Never waits on Postgres. */
+/**
+ * JP→EN name resolve that never waits on Postgres, for search tiles. Without the
+ * local names file it knows only what `loadJapaneseNames` has read.
+ */
 export function resolveJapanesePrintedNameToEnglishSync(jpName: string): string | undefined {
   const trimmed = jpName.trim();
   if (!trimmed) {
