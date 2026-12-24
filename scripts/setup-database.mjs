@@ -85,7 +85,8 @@ function findOrCreateProject() {
   if (!open.length) {
     console.log(`
 Your Neon account is managed by Vercel, so the database has to be created there:
-  1. Open https://vercel.com/marketplace/neon and click Install
+  1. Open https://vercel.com/marketplace/neon, click Install and choose "Create
+     New Neon Account". It adds to the account you have; "Link Existing" fails
   2. Choose Singapore, turn Auth off, and keep the Free plan
   3. Set Resource Name to ${PROJECT_NAME}, then Create
   4. Connect it to this app's Vercel project, for Production and Preview, with

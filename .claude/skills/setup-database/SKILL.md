@@ -32,7 +32,10 @@ a `DATABASE_URL`, from any Postgres host, it sets up that database instead.
 Neon refuses to create projects in an organization that Vercel manages ("organization
 is managed by Vercel"). The command prints these steps for the user instead:
 
-1. Open https://vercel.com/marketplace/neon and click Install.
+1. Open https://vercel.com/marketplace/neon, click Install and choose **Create New Neon
+   Account**. Despite the name it adds a database to the existing installation. **Link
+   Existing Neon Account** ends in "No eligible organizations found": close that window
+   and start again.
 2. Choose Singapore, turn Auth off (this app signs people in with Clerk) and keep the
    Free plan. The plan applies to every database in the installation, so changing it
    also changes the user's other apps.
