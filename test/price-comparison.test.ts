@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
+import { buildPriceComparison, comparableGrades, marketplaceQuotes } from "../src/lib/market/price-comparison";
+import {
+  indexPrints,
+  matchTcgplayerGroup,
+  readTcgplayerPrices,
+  type TcgplayerProduct,
+} from "../src/lib/market/tcgplayer-catalog";
+import type { GradedPrice, MarketQuote, SaleRecord } from "../src/types/pokemon";
+
+const NOW = Date.parse("2026-12-25T00:00:00Z");
+const today = new Date(NOW).toISOString();
+
+const price = (grade: string, value: number, extra: Partial<GradedPrice> = {}) =>
+  ({ grade, value, populationCount: 0, evidenceType: "guide_snapshot", ...extra }) as GradedPrice;
+const quote = (source: string, priceUsd: number, extra: Partial<MarketQuote> = {}): MarketQuote => ({
+  source,
+  grade: "Ungraded",
+  priceUsd,
+  basis: "market",
+  asOf: today,
+  ...extra,
+});
+
+test("each source is compared once per grade, cheapest first", () => {
+  const card = {
+    gradedPrices: [
+      price("Ungraded", 100, { source: "TCGPlayer market price via TCGdex" }),
+      price("PSA 10", 900, { evidenceType: "estimate" }),
+      price("PSA 9", 300, { evidenceType: "estimate" }),
+    ],
+    marketQuotes: [
+      quote("TCGplayer", 100),
+      quote("Cardmarket", 90),
+      quote("eBay", 850, { grade: "PSA 10", basis: "sales", saleCount: 12 }),
+      quote("Goldin", 990, { grade: "PSA 10", basis: "sales", saleCount: 2 }),
+    ],
+  };
+  const raw = buildPriceComparison(card, [], "Ungraded");
+  assert.deepEqual(raw.quotes.map((entry) => [entry.source, entry.priceUsd]), [["Cardmarket", 90], ["TCGplayer", 100]]);
+
+  const ten = buildPriceComparison(card, [], "PSA 10");
+  assert.deepEqual(ten.quotes.map((entry) => entry.source), ["eBay", "Goldin"]);
+  assert.equal(ten.estimateUsd, null, "an estimate never stands beside real prices");
+
+  const nine = buildPriceComparison(card, [], "PSA 9");
+  assert.deepEqual([nine.quotes.length, nine.estimateUsd], [0, 300]);
+  assert.deepEqual(comparableGrades(card, []), ["Ungraded", "PSA 10", "PSA 9"]);
+});
+
+test("a marketplace's price is the median of what sold there", () => {
+  const sale = (source: string, amount: number, date: string) =>
+    ({ source, condition: "PSA 10", price: amount, date }) as SaleRecord;
+  assert.deepEqual(
+    marketplaceQuotes([sale("eBay", 100, "2026-12-01"), sale("eBay", 900, "2026-12-03"), sale("eBay", 120, "2026-12-02"), sale("Goldin", 150, "2026-12-01")]),
+    [
+      { source: "eBay", grade: "PSA 10", priceUsd: 120, basis: "sales", saleCount: 3, asOf: "2026-12-03" },
+      { source: "Goldin", grade: "PSA 10", priceUsd: 150, basis: "sales", saleCount: 1, asOf: "2026-12-01" },
+    ],
+  );
+});
+
+test("the daily price gives a week's move from its own history, and nothing once it is old", () => {
+  let stored = null as Parameters<typeof withCatalogHistory>[2];
+  for (let day = 7; day >= 0; day -= 1) {
+    const asOf = new Date(NOW - day * 86_400_000).toISOString();
+    stored = { asOf, prices: withCatalogHistory({ holofoil: day ? 100 : 110 }, asOf, stored) };
+  }
+  const card = { rarity: "Ultra Rare", name: "Mew ex", marketPriceUsd: 0 };
+  const daily = { productId: 7, ...stored! };
+  const market = marketFromCatalogPrice(daily, card, NOW);
+  assert.deepEqual([market?.priceUsd, market?.finish, Math.round((market?.weekMove?.percent ?? 0) * 100)], [110, "holofoil", 10]);
+  assert.equal(market?.quotes?.[0].source, "TCGplayer");
+  assert.equal(marketFromCatalogPrice(daily, { ...card, finish: "reverseHolofoil", marketPriceUsd: 5 }, NOW), null);
+  assert.equal(marketFromCatalogPrice(daily, card, NOW + 60 * 86_400_000), null);
+});
+
+test("an old set's unlimited holo is the catalog's holo, and never its 1st Edition", () => {
+  const prices = { unlimitedHolofoil: { usd: 40 }, firstEditionHolofoil: { usd: 150 } };
+  const priced = (finish: "holofoil" | "firstEditionHolofoil" | "reverseHolofoil") => {
+    const card = { finish, rarity: "Rare Holo", name: "Clefable", marketPriceUsd: 0 };
+    const market = marketFromCatalogPrice({ productId: 1, prices, asOf: today }, card, NOW);
+    return market && [market.finish, market.priceUsd];
+  };
+  assert.deepEqual(priced("holofoil"), ["holofoil", 40]);
+  assert.deepEqual(priced("firstEditionHolofoil"), ["firstEditionHolofoil", 150]);
+  assert.equal(priced("reverseHolofoil"), null);
+});
+
+const product = (productId: number, name: string, number: string): TcgplayerProduct =>
+  ({ productId, name, extendedData: [{ name: "Number", value: number }] }) as TcgplayerProduct;
+const print = (setId: string, collectorNumber: string, name: string) => ({
+  slug: `${setId}-${collectorNumber}`,
+  language: "en" as const,
+  setId,
+  collectorNumber,
+  name,
+  species: null,
+});
+
+test("a TCGplayer product becomes a card's price only when number and name both agree", () => {
+  const prints = indexPrints([
+    print("sv8", "1", "Exeggcute"),
+    print("sv8", "2", "Exeggutor"),
+    print("sv8", "3", "Durant ex"),
+    print("sv8", "4", "Scatterbug"),
+    print("sv7", "1", "Venusaur"),
+  ]);
+  const match = matchTcgplayerGroup(
+    { name: "SV08: Surging Sparks" },
+    [
+      product(11, "Exeggcute", "001/191"),
+      product(12, "Exeggutor", "002/191"),
+      product(13, "Durant ex", "003/191"),
+      // The only listing of a card is that card, but a staff stamp never is.
+      product(14, "Exeggcute (Cosmos Holo)", "001/191"),
+      product(15, "Scatterbug (Prerelease) [Staff]", "004/191"),
+      product(16, "Pikachu", "004/191"),
+    ],
+    prints,
+    () => null,
+  );
+  assert.deepEqual(match, { setId: "sv8", products: { 11: "sv8-1", 12: "sv8-2", 13: "sv8-3" } });
+});
+
+test("only market prices of known finishes are read", () => {
+  const rows = [
+    { productId: 11, subTypeName: "Holofoil", marketPrice: 12.5 },
+    { productId: 11, subTypeName: "Reverse Holofoil", marketPrice: null },
+  ] as Parameters<typeof readTcgplayerPrices>[0];
+  assert.deepEqual(readTcgplayerPrices(rows).get(11), { holofoil: 12.5 });
+});

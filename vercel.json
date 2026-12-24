@@ -12,6 +12,12 @@
     },
     "src/app/api/cron/refresh-prices/route.ts": {
       "maxDuration": 60
+    },
+    "src/app/api/cron/sync-prices/route.ts": {
+      "maxDuration": 300
+    },
+    "src/app/api/cron/fill-slabs/route.ts": {
+      "maxDuration": 300
     }
   },
   "crons": [
@@ -22,6 +28,14 @@
     {
       "path": "/api/cron/refresh-prices",
       "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/cron/sync-prices",
+      "schedule": "0 22 * * *"
+    },
+    {
+      "path": "/api/cron/fill-slabs",
+      "schedule": "0 23 * * *"
     }
   ]
 }

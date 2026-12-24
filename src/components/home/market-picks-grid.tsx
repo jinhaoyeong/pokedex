@@ -7,6 +7,7 @@ import { ListCardImage } from "@/components/card/list-card-image";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { WeekChange } from "@/components/week-change";
 import { useHomeLiveCards } from "@/hooks/use-home-live-cards";
+import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
 import { getHeadlineMarketPriceUsd } from "@/lib/localized-set-market";
 import { TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
@@ -33,7 +34,7 @@ export function MarketPicksGrid({
           <HoloTilt className="basecamp-market-image list-card-art-frame relative aspect-[0.72/1] overflow-hidden rounded-xl lg:mx-auto lg:w-full lg:max-w-[9.5rem]">
             <ListCardImage
               src={card.image}
-              alt={card.name}
+              alt={formatCardDisplayName(card)}
               setCode={card.setCode}
               number={card.collectorNumber}
               className="absolute inset-0 h-full w-full object-contain p-1.5 transition duration-200 group-hover:scale-[1.03]"
@@ -45,10 +46,10 @@ export function MarketPicksGrid({
               Live pick {index + 1}
             </p>
             <h3 className="mt-1 break-words text-base font-semibold leading-tight text-white sm:text-lg">
-              {card.name}
+              {formatCardDisplayName(card)}
             </h3>
             <p className="mt-1.5 break-words text-sm leading-5 text-slate-400">
-              {card.setName} &middot; #{card.collectorNumber}
+              {formatSetDisplayName(card)} &middot; #{card.collectorNumber}
             </p>
             <div className="mt-auto min-w-0 space-y-2 pt-3">
               <span className="result-chip inline-flex max-w-full truncate">{card.rarity}</span>

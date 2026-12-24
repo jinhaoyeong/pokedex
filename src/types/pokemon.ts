@@ -101,6 +101,21 @@ export interface ActiveListing {
   fetchedAt: string;
   condition?: string;
 }
+
+/** What one marketplace or price guide says the card is worth at one grade. */
+export interface MarketQuote {
+  /** "TCGplayer", "Cardmarket", "eBay", "PokeInvest". */
+  source: string;
+  grade: GradeLabel;
+  priceUsd: number;
+  /** The marketplace's own going rate, or the median of copies that sold. */
+  basis: "market" | "sales";
+  saleCount?: number;
+  /** When the price was published, or the date of the newest sale. */
+  asOf: string;
+  url?: string;
+}
+
 export type MarketSourceState =
   | "ready"
   | "partial"
@@ -414,6 +429,8 @@ export interface TcgCard {
   recentSales: SaleRecord[];
   /** Accepted eBay fixed-price asks. Never mixed into recentSales. */
   activeListings?: ActiveListing[];
+  /** Every source's price side by side. The headline price is not taken from here. */
+  marketQuotes?: MarketQuote[];
   evidenceSummary?: EvidenceSummary;
   sourceStatus?: MarketSourceStatus[];
   marketEvidence?: MarketEvidence[];

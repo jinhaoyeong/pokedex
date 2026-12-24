@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ClientPrice } from "@/components/client-price";
 import { CardMarketOverview } from "@/components/card/card-market-overview";
+import { CardPriceComparison } from "@/components/card/card-price-comparison";
 import { PokeInvestCredit } from "@/components/pokeinvest-credit";
 import { isPokeInvestSource, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
 import { isPrintCensus, isSlabGrade } from "@/lib/market/slab-tiles";
@@ -1083,6 +1084,13 @@ export function GradedMarketPanel({
       onSelectGrade={chooseOverviewGrade}
       onViewAll={openSalesModal}
       isLoadingSales={resolvedLoadingFullMarket}
+      isCheckingGrades={isCheckingGradeValues}
+    />
+    <CardPriceComparison
+      card={displayCard}
+      sales={allSales}
+      grade={overviewGrade}
+      onSelectGrade={chooseOverviewGrade}
     />
     <div className="mx-grid">
         <section

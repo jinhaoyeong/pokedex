@@ -10,6 +10,7 @@ import { getDb, isDatabaseConfigured } from "@/db/client";
 import { withCacheDb } from "@/db/safe-db";
 import { pokemonNamesDict } from "@/db/schema";
 import { JAPANESE_CARD_NAME_OVERRIDES, parseJapaneseCardNameAffixes } from "@/lib/japanese-name-overrides";
+import printedNames from "../../data/japanese-card-names.json";
 import type { CardLanguageCode } from "@/types/pokemon";
 
 const CARD_SUFFIX_RULES: Array<[RegExp, string]> = [
@@ -24,6 +25,12 @@ const CARD_SUFFIX_RULES: Array<[RegExp, string]> = [
 
 /** Local seed from `npm run db:seed` — used when DATABASE_URL (Postgres) is unset. */
 const LOCAL_NAMES_SQLITE_PATH = path.join(process.cwd(), "data", "pokemon-names.sqlite");
+
+/**
+ * The English name of every Japanese card name in the catalog, so names never
+ * wait for a database. Newer cards fall back to the species list.
+ */
+const PRINTED_NAMES: Record<string, string> = printedNames;
 
 type SqliteNamesDb = InstanceType<typeof Database>;
 
@@ -343,17 +350,28 @@ export function compareSpecies(
   japaneseName: string,
   englishTitle: string,
 ): "same" | "different" | "neither" {
-  const species = loadSpeciesNames();
-  const printed = species.find(({ japanese }) => japaneseName.includes(japanese))?.english;
-  const title = nameWords(englishTitle);
-  const titled = species
-    .map(({ english }) => english)
-    .filter((english) => title.includes(nameWords(english)))
-    .sort((left, right) => right.length - left.length)[0];
+  const printed = speciesOnJapaneseCard(japaneseName);
+  const titled = speciesInEnglishTitle(englishTitle);
   if (!printed && !titled) {
     return "neither";
   }
   return printed === titled ? "same" : "different";
+}
+
+/** The English name of the Pokemon a Japanese card is about, or null. */
+export function speciesOnJapaneseCard(japaneseName: string): string | null {
+  return loadSpeciesNames().find(({ japanese }) => japaneseName.includes(japanese))?.english ?? null;
+}
+
+/** The Pokemon an English title is about, or null. */
+export function speciesInEnglishTitle(englishTitle: string): string | null {
+  const title = nameWords(englishTitle);
+  return (
+    loadSpeciesNames()
+      .map(({ english }) => english)
+      .filter((english) => title.includes(nameWords(english)))
+      .sort((left, right) => right.length - left.length)[0] ?? null
+  );
 }
 
 /**
@@ -366,7 +384,7 @@ export function resolveJapanesePrintedNameToEnglishSync(jpName: string): string 
     return undefined;
   }
 
-  const override = JAPANESE_CARD_NAME_OVERRIDES[trimmed];
+  const override = JAPANESE_CARD_NAME_OVERRIDES[trimmed] ?? PRINTED_NAMES[trimmed];
   if (override) {
     return override;
   }

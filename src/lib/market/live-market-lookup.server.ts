@@ -1,11 +1,13 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray, isNotNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { after } from "next/server";
 
 import { isDatabaseConfigured } from "@/db/client";
 import { withCacheDb } from "@/db/safe-db";
-import { cardsCatalog, marketSnapshots } from "@/db/schema";
+import { cardsCatalog, catalogPrices, marketSnapshots } from "@/db/schema";
+import { marketFromCatalogPrice } from "@/lib/market/catalog-market";
+import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   crawlCard,
   crawlSlabDetail,
@@ -17,6 +19,7 @@ import {
 import {
   pauseLookups,
   remainingLookups,
+  SEARCHES_KEPT,
   takeLookup,
 } from "@/lib/market/market-lookup-allowance.server";
 import {
@@ -196,10 +199,10 @@ async function setPrintsFor(target: CrawlTarget): Promise<SetPrint[]> {
   }));
 }
 
-function livePokeInvest(prints: SetPrint[], forSearchPage = false) {
+function livePokeInvest(prints: SetPrint[], keepSearches = 0) {
   return createPokeInvestLookup(0, () => prints, {
     timeoutMs: POKEINVEST_TIMEOUT_MS,
-    take: (kind) => takeLookup(kind, { forSearchPage }),
+    take: (kind) => takeLookup(kind, { keepSearches }),
     refused: (kind, retryAfterMs) => pauseLookups(kind, retryAfterMs),
   });
 }
@@ -273,7 +276,7 @@ function missingParts(stored: StoredSnapshot | undefined, nowMs: number): Due {
         wasCheckedWithoutName(stored?.card)),
     detail:
       Boolean(psa) &&
-      !psa?.pricesAt &&
+      !(psa?.pricesAt && psa.censusAt && psa.salesAt) &&
       !isFreshTimestamp(psa?.detailTriedAt, DETAIL_RETRY_MS, nowMs),
   };
 }
@@ -292,8 +295,10 @@ function staleParts(stored: StoredSnapshot, nowMs: number): Due {
 
 async function runCardLookup(
   target: CrawlTarget,
-  card: TcgCard,
+  /** What the page already shows, which lets both sources be asked at the same time. */
+  card: TcgCard | null,
   stored: StoredSnapshot | undefined,
+  keepSearches = 0,
 ): Promise<StoredSnapshot | null> {
   if (!(await canMatch(target.language))) {
     throw new Error("The Japanese names list is not available");
@@ -301,24 +306,41 @@ async function runCardLookup(
   const nowMs = Date.now();
   const missing = missingParts(stored, nowMs);
   const stale = stored ? staleParts(stored, nowMs) : missing;
-  const pokeInvest = livePokeInvest(await setPrintsFor(target));
-  // The page usually knows enough to search for slabs while the catalog is still
+  const [prints, daily] = await Promise.all([
+    setPrintsFor(target),
+    loadCatalogPrices([target.slug]),
+  ]);
+  const tcgplayerId = daily.get(target.slug)?.productId;
+  const pokeInvest = livePokeInvest(prints, keepSearches);
+  // The page usually knows enough to ask for slabs while the catalog is still
   // confirming the print. The match itself is made against the confirmed one.
-  const setEnglishName = card.setEnglishName ?? (card.language === "en" ? card.setName : undefined);
-  const englishName = card.englishName ?? resolveJapanesePrintedNameToEnglishSync(target.name);
+  const setEnglishName = card?.setEnglishName ?? (card?.language === "en" ? card.setName : undefined);
+  const englishName = card?.englishName ?? resolveJapanesePrintedNameToEnglishSync(target.name);
   const guess =
-    (missing.psa || stale.psa) && (card.language === "en" || englishName)
+    card && (missing.psa || stale.psa) && (card.language === "en" || englishName)
       ? exactSearchQuery({ ...card, englishName, setEnglishName })
       : null;
-  const guessed = guess ? pokeInvest.searchCards(guess) : null;
+  const guessed = guess ? pokeInvest.open(guess) : null;
   guessed?.catch(() => undefined);
+  const openPrint = async (confirmed: TcgCard) => {
+    const query = exactSearchQuery(confirmed);
+    const early = guessed && (await guessed);
+    const picked = early && (await pokeInvest.pickOpened(confirmed, early, tcgplayerId));
+    if (picked || !query || query === guess) {
+      return picked;
+    }
+    const answer = await pokeInvest.open(query);
+    return answer && pokeInvest.pickOpened(confirmed, answer, tcgplayerId);
+  };
   const sources: CrawlSources = {
     fetchCatalogCard: catalogSource,
     fetchPsa: async (confirmed) => {
       try {
-        const match = guessed ? matchPokeInvestCard(confirmed, await guessed) : null;
-        const isAnswered = match || guess === exactSearchQuery(confirmed);
-        return psaFromPokeInvest(isAnswered ? match : await pokeInvest.find(confirmed));
+        const opened = await openPrint(confirmed);
+        // The best fit for a name can be another print, so a search has the last word.
+        return opened
+          ? psaFromPokeInvest(opened.match, opened.prices)
+          : psaFromPokeInvest(await pokeInvest.find(confirmed));
       } catch (error) {
         return { status: "error", error: error instanceof Error ? error.message : String(error) };
       }
@@ -370,7 +392,7 @@ async function canLookUp(card: TcgCard, due: Due, nowMs: number) {
     return due.price;
   }
   const open = await remainingLookups(nowMs);
-  return (due.psa && open.search) || (due.detail && (open.answers || open.calls));
+  return (due.psa && open.search) || (due.detail && (open.search || open.answers || open.calls));
 }
 
 /**
@@ -465,7 +487,7 @@ function mostCommon(values: Array<string | undefined>) {
  * unchecked and gets its own exact search when it is opened.
  */
 function sharedSlabSearch(targets: CrawlTarget[]): CrawlSources["fetchPsa"] {
-  const pokeInvest = livePokeInvest([], true);
+  const pokeInvest = livePokeInvest([], SEARCHES_KEPT.fromSearchPages);
   const oneSet = new Set(targets.map((target) => `${target.language}:${target.setId}`)).size === 1;
   const name = mostCommon(
     targets.map((target) =>
@@ -524,7 +546,22 @@ export async function lookUpTilePrices(
     const target = stored.has(slug) ? targetFromCard(stored.get(slug)!.card) : null;
     return target ? [{ slug, target }] : [];
   });
-  const catalog = await targetsFromCatalog(due.filter((slug) => !stored.has(slug)));
+  const unseen = due.filter((slug) => !stored.has(slug));
+  const [catalog, daily] = await Promise.all([
+    targetsFromCatalog(unseen),
+    loadCatalogPrices(unseen, 2_000),
+  ]);
+  for (const [slug, target] of catalog) {
+    const market = marketFromCatalogPrice(daily.get(slug), {
+      name: target.name,
+      rarity: target.rarity ?? "",
+      marketPriceUsd: 0,
+    });
+    if (market) {
+      prices[slug] = market;
+      catalog.delete(slug);
+    }
+  }
   const jobs = [...known, ...[...catalog].map(([slug, target]) => ({ slug, target }))].filter(
     ({ slug }) => due.includes(slug),
   );
@@ -625,6 +662,74 @@ export async function refreshStoredPrices({ forMs, movers = 120 }: { forMs: numb
       await saveLookup(db);
     } finally {
       db.close();
+    }
+  }
+  return { ...result, elapsedMs: Date.now() - startedAt };
+}
+
+/** Movers first, because the landing shows them, then whatever is worth the most. */
+const FILL_MOVERS = 30;
+const FILL_CANDIDATES = 200;
+
+async function slabFillCandidates(nowMs: number) {
+  const recheck = new Date(nowMs - PSA_REFRESH_MS);
+  const isDue = or(isNull(marketSnapshots.psaCheckedAt), lt(marketSnapshots.psaCheckedAt, recheck));
+  return withCacheDb(
+    async (db) => {
+      const movers = await db
+        .select({ slug: marketSnapshots.slug })
+        .from(marketSnapshots)
+        .where(and(isDue, gt(marketSnapshots.momentumScore, 0)))
+        .orderBy(desc(marketSnapshots.momentumScore))
+        .limit(FILL_MOVERS);
+      const valuable = await db
+        .select({ slug: catalogPrices.slug })
+        .from(catalogPrices)
+        .leftJoin(marketSnapshots, eq(marketSnapshots.slug, catalogPrices.slug))
+        .where(isDue)
+        .orderBy(
+          sql`(select max((price.value ->> 'usd')::numeric) from jsonb_each(${catalogPrices.prices}) as price) desc`,
+        )
+        .limit(FILL_CANDIDATES);
+      return [...new Set([...movers, ...valuable].map((row) => row.slug))];
+    },
+    { timeoutMs: SAVE_TIMEOUT_MS },
+  );
+}
+
+/**
+ * Spends what visitors left of the day's slab lookups on cards nobody has
+ * opened, so more of the catalog has real grades, counts and sales each day.
+ * Stops as soon as PokeInvest refuses, or the allowance or the time is used up.
+ */
+export async function fillSlabData({ forMs }: { forMs: number }) {
+  const startedAt = Date.now();
+  const result = { candidates: 0, checked: 0, withSlabs: 0 };
+  const slugs = liveLookupsEnabled() ? await slabFillCandidates(startedAt) : null;
+  result.candidates = slugs?.length ?? 0;
+  const hasNames = await canMatch("ja");
+  const [stored, targets] = await Promise.all([
+    loadSnapshots(slugs ?? [], { timeoutMs: SAVE_TIMEOUT_MS }),
+    targetsFromCatalog(slugs ?? []),
+  ]);
+  for (const slug of stored && slugs ? slugs : []) {
+    const known = stored!.get(slug);
+    const target = known ? targetFromCard(known.card) : targets.get(slug);
+    if (!target || (target.language === "ja" && !hasNames)) {
+      continue;
+    }
+    if (
+      Date.now() - startedAt > forMs ||
+      !(await remainingLookups(Date.now(), SEARCHES_KEPT.fromDailyFill)).search
+    ) {
+      break;
+    }
+    try {
+      const found = await runCardLookup(target, known?.card ?? null, known, SEARCHES_KEPT.fromDailyFill);
+      result.checked += 1;
+      result.withSlabs += found?.psa ? 1 : 0;
+    } catch (error) {
+      console.error(`Daily slab lookup failed for "${slug}"`, error);
     }
   }
   return { ...result, elapsedMs: Date.now() - startedAt };

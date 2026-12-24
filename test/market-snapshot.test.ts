@@ -320,6 +320,8 @@ function fakePokeInvest(calls: number): PokeInvestLookup & { found: string[] } {
   return {
     found,
     searchCards: async () => [],
+    open: async () => null,
+    pickOpened: async () => null,
     find: async (card) => {
       found.push(card.slug);
       return { id: "pi_1", name: "Pikachu ex #238", number: "238", set: "Surging Sparks", type: "card" };

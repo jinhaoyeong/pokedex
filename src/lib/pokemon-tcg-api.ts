@@ -95,6 +95,7 @@ import {
   isSearchUnavailableNotice,
   shouldReplaceWithStaticTrending,
 } from "@/lib/search-landing-fallback";
+import { withEnglishName } from "@/lib/english-card-name.server";
 import { getStaticTrendingSearchResponse } from "@/lib/static-trending";
 import {
   getSnapshotTrendingResponse,
@@ -9005,10 +9006,12 @@ export async function searchLiveCards(
   }
 
   const response = await searchCachedOrLiveCards(query, setFilter, page, language, sort);
-  const results = await overlaySnapshotPrices(response.results);
-  return results === response.results
-    ? response
-    : { ...response, results: applySearchResultSort(results, sort) };
+  const priced = await overlaySnapshotPrices(response.results);
+  const results = priced.map((result) => ({ ...result, card: withEnglishName(result.card) }));
+  return {
+    ...response,
+    results: priced === response.results ? results : applySearchResultSort(results, sort),
+  };
 }
 
 async function searchCachedOrLiveCards(

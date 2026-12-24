@@ -22,6 +22,7 @@ import type {
   CardLanguageCode,
   CardWeekMove,
   GradedPrice,
+  MarketQuote,
   PricePoint,
   PsaPopulationSnapshot,
   SaleRecord,
@@ -71,11 +72,14 @@ export type CatalogQuote = {
   asOf: string;
   /** Cardmarket trend against its own 7-day average, when both are usable. */
   averageMove: CardWeekMove | null;
+  /** Both marketplaces' prices for this finish, for comparing them. */
+  quotes: MarketQuote[];
 };
 
 type TcgplayerBlock = Record<string, unknown> & { updated?: string };
 type CardmarketBlock = {
   updated?: string;
+  idProduct?: number | null;
   trend?: number | null;
   avg1?: number | null;
   avg7?: number | null;
@@ -104,7 +108,7 @@ export function canonicalSnapshotSlug(language: CardLanguageCode, cardId: string
   return buildLocalizedSlug(language, cardId);
 }
 
-function normalizeName(value: string) {
+export function normalizePrintName(value: string) {
   return value
     .normalize("NFKD")
     .toLowerCase()
@@ -114,7 +118,7 @@ function normalizeName(value: string) {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-function normalizeNumber(value: string) {
+export function normalizePrintNumber(value: string) {
   return value.trim().toLowerCase().replace(/^([a-z]*)0+(?=\d)/, "$1");
 }
 
@@ -123,11 +127,11 @@ export function isSamePrint(
   target: Pick<CrawlTarget, "name" | "collectorNumber">,
   candidate: { name?: string; localId?: string },
 ) {
-  const name = normalizeName(target.name);
+  const name = normalizePrintName(target.name);
   return (
     Boolean(name) &&
-    name === normalizeName(candidate.name ?? "") &&
-    normalizeNumber(target.collectorNumber) === normalizeNumber(candidate.localId ?? "")
+    name === normalizePrintName(candidate.name ?? "") &&
+    normalizePrintNumber(target.collectorNumber) === normalizePrintNumber(candidate.localId ?? "")
   );
 }
 
@@ -161,6 +165,17 @@ function averageMoveFromCardmarket(cardmarket: CardmarketBlock, asOf: string): C
   };
 }
 
+export function tcgplayerQuote(priceUsd: number, asOf: string, productId?: number | null): MarketQuote {
+  return {
+    source: "TCGplayer",
+    grade: "Ungraded",
+    priceUsd,
+    basis: "market",
+    asOf,
+    ...(productId ? { url: `https://www.tcgplayer.com/product/${productId}` } : {}),
+  };
+}
+
 /**
  * Reads one marketplace price for the print's primary finish. TCGPlayer wins
  * because it is quoted in USD; Cardmarket fills prints TCGPlayer does not list.
@@ -180,11 +195,13 @@ export function quoteFromTcgdexCard(
   const cardmarketUsd = cardmarketFresh ? positive(cardmarket.trend) * EUR_TO_USD : 0;
 
   let tcgplayerUsd = 0;
+  let productId = 0;
   if (isFreshTimestamp(tcgplayer.updated, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)) {
     for (const [key, bucket] of Object.entries(tcgplayer)) {
       if (parseCardFinishId(key) === finish && bucket && typeof bucket === "object") {
-        const { marketPrice, market } = bucket as { marketPrice?: number; market?: number };
-        tcgplayerUsd = positive(marketPrice) || positive(market);
+        const priced = bucket as { marketPrice?: number; market?: number; productId?: number };
+        tcgplayerUsd = positive(priced.marketPrice) || positive(priced.market);
+        productId = positive(priced.productId);
       }
     }
   }
@@ -192,6 +209,23 @@ export function quoteFromTcgdexCard(
   const averageMove = cardmarketFresh
     ? averageMoveFromCardmarket(cardmarket, cardmarket.updated!)
     : null;
+
+  const quotes: MarketQuote[] = [];
+  if (tcgplayerUsd > 0) {
+    quotes.push(tcgplayerQuote(roundCents(tcgplayerUsd), tcgplayer.updated!, productId));
+  }
+  if (cardmarketUsd > 0) {
+    quotes.push({
+      source: "Cardmarket",
+      grade: "Ungraded",
+      priceUsd: roundCents(cardmarketUsd),
+      basis: "market",
+      asOf: cardmarket.updated!,
+      ...(cardmarket.idProduct
+        ? { url: `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${cardmarket.idProduct}` }
+        : {}),
+    });
+  }
 
   if (tcgplayerUsd > 0) {
     return {
@@ -201,6 +235,7 @@ export function quoteFromTcgdexCard(
       asOf: tcgplayer.updated!,
       // Only borrow Cardmarket's move when both markets are pricing the same thing.
       averageMove: withinRatio(tcgplayerUsd, cardmarketUsd) ? averageMove : null,
+      quotes,
     };
   }
 
@@ -211,6 +246,7 @@ export function quoteFromTcgdexCard(
       source: "cardmarket",
       asOf: cardmarket.updated!,
       averageMove,
+      quotes,
     };
   }
 
@@ -333,6 +369,8 @@ export type SnapshotMarket = {
   asOf: string;
   weekMove: CardWeekMove | null;
   priceHistory: PricePoint[];
+  /** Absent on rows stored before every marketplace's price was kept. */
+  quotes?: MarketQuote[];
 };
 
 export type SnapshotPsa = {
@@ -352,6 +390,10 @@ export type SnapshotPsa = {
   lowestListing?: ActiveListing | null;
   /** Copies graded by CGC, known only as a total. */
   cgcTotal?: number;
+  /** PokeInvest's own median for ungraded copies, collected with the prices. */
+  rawQuote?: MarketQuote;
+  /** What each marketplace's recent sales come to, collected with the sales. */
+  saleQuotes?: MarketQuote[];
 };
 
 export type SnapshotPsaPart = Partial<SnapshotPsa> & Pick<SnapshotPsa, "fetchedAt">;
@@ -386,6 +428,8 @@ export function mergeSnapshotPsa(
     recentSales: next.salesAt ? next.recentSales : keepSales ? stored?.recentSales : undefined,
     lowestListing: next.pricesAt ? next.lowestListing : keepPrices ? stored?.lowestListing : undefined,
     cgcTotal: next.cgcTotal ?? stored?.cgcTotal,
+    rawQuote: next.pricesAt ? next.rawQuote : keepPrices ? stored?.rawQuote : undefined,
+    saleQuotes: next.salesAt ? next.saleQuotes : keepSales ? stored?.saleQuotes : undefined,
   };
 }
 

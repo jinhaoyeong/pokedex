@@ -13,6 +13,7 @@ import { CardGradingMarketProvider } from "@/components/card/card-grading-market
 import { CardMarketPrice } from "@/components/card/card-market-price";
 import { GradedMarketPanel } from "@/components/card/graded-market-panel";
 import { AddToPortfolioButton } from "@/components/portfolio/add-to-portfolio-button";
+import { formatCardDisplayName, formatSetDisplayName, isEnglish } from "@/lib/card-display-name";
 import { inferPrimaryFinish, parseCardFinishId, showCardFinish } from "@/lib/card-finish";
 import { buildSetSearchHref } from "@/lib/set-search-href";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
@@ -55,14 +56,12 @@ export function CardDetailView({ card }: { card: TcgCard }) {
   );
   const setHref = buildSetSearchHref(card);
   const typeLabel = displayCard.types.join(", ") || "Type pending";
-  const displayName =
-    displayCard.language !== "en" && displayCard.localizedName?.trim()
+  const displayName = formatCardDisplayName(displayCard);
+  const displaySetName = formatSetDisplayName(displayCard);
+  const printedName =
+    displayCard.language !== "en" && displayCard.localizedName && !isEnglish(displayCard.localizedName)
       ? displayCard.localizedName
-      : displayCard.name;
-  const displaySetName =
-    displayCard.language !== "en" && displayCard.setLocalizedName?.trim()
-      ? displayCard.setLocalizedName
-      : displayCard.setName;
+      : null;
   const setSizeLabel =
     displayCard.setPrintedTotal ?? displayCard.setTotal
       ? `${displayCard.setPrintedTotal ?? "?"}/${displayCard.setTotal ?? displayCard.setPrintedTotal}`
@@ -152,9 +151,7 @@ export function CardDetailView({ card }: { card: TcgCard }) {
                     <Link href={setHref}>{displaySetName}</Link> / {card.languageLabel}
                   </p>
                   <h1 className="cd-title">{displayName}</h1>
-                  {card.language !== "en" && card.englishName?.trim() ? (
-                    <p className="cd-subtitle">{card.englishName}</p>
-                  ) : null}
+                  {printedName ? <p className="cd-subtitle">{printedName}</p> : null}
                 </div>
               </div>
             </aside>
@@ -165,9 +162,7 @@ export function CardDetailView({ card }: { card: TcgCard }) {
                   <Link href={setHref}>{displaySetName}</Link> / {card.languageLabel}
                 </p>
                 <h1 className="cd-title">{displayName}</h1>
-                {card.language !== "en" && card.englishName?.trim() ? (
-                  <p className="cd-subtitle">English name: {card.englishName}</p>
-                ) : null}
+                {printedName ? <p className="cd-subtitle">Printed name: {printedName}</p> : null}
               </div>
 
               <div className="cd-record">

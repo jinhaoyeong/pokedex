@@ -199,7 +199,8 @@ test("one set search answers for several cards, and spent allowances are asked a
   const all = { prices: true, census: true, sales: true };
   assert.equal(lookup.canCollect(all), true);
   assert.deepEqual(await lookup.collect(match!, all), { prices: null, census: null, sales: null });
-  assert.deepEqual(asked.slice(1), ["/api/population/pi_12081", "/api/price"]);
+  // A refused count is asked for once more as a tool call, which spends the search allowance.
+  assert.deepEqual(asked.slice(1), ["/api/population/pi_12081", "/mcp", "/api/price"]);
   assert.equal(lookup.canCollect(all), false);
 
   const summary = readPokeInvestPsa(match!, null, null);

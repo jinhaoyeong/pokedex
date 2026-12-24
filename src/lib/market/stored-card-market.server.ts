@@ -1,7 +1,10 @@
 import "server-only";
 
 import { withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
+import { withEnglishName } from "@/lib/english-card-name.server";
 import { applySlabEstimatesToCard } from "@/lib/market/apply-slab-estimates.server";
+import type { CatalogPrice } from "@/lib/market/catalog-market";
+import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   isCardLookupDue,
   joinCardLookup,
@@ -34,6 +37,21 @@ export async function readStoredCard(slug: string | null | undefined) {
   return slug ? loadSnapshots([slug], { timeoutMs: CARD_READ_TIMEOUT_MS }) : new Map();
 }
 
+type StartedRead = {
+  slug: string;
+  snapshots: ReturnType<typeof readStoredCard>;
+  daily?: Promise<Map<string, CatalogPrice>>;
+};
+
+/** Asks for everything stored under a slug at once, before the card behind it is known. */
+export function startStoredRead(slug: string): StartedRead {
+  return {
+    slug,
+    snapshots: readStoredCard(slug).catch(() => null),
+    daily: loadCatalogPrices([slug], CARD_READ_TIMEOUT_MS).catch(() => new Map()),
+  };
+}
+
 type StoredMarket = {
   card: TcgCard;
   /**
@@ -53,25 +71,27 @@ type StoredMarket = {
  * first search results ahead of time, and the day's lookups are few.
  */
 export async function withStoredMarket(
-  card: TcgCard,
+  found: TcgCard,
   /** A read started earlier, while the card's identity was still being looked up. */
-  started?: { slug: string; snapshots: ReturnType<typeof readStoredCard> },
+  started?: StartedRead,
 ): Promise<StoredMarket> {
-  const snapshots =
-    started?.slug === card.slug ? await started.snapshots : await readStoredCard(card.slug);
+  const card = withEnglishName(found);
+  const read = started?.slug === card.slug ? started : startStoredRead(card.slug);
+  const [snapshots, dailyPrices] = await Promise.all([read.snapshots, read.daily]);
+  const daily = dailyPrices?.get(card.slug);
   const bare = withoutSavedMarket(card);
   if (!snapshots) {
     return { card: bare, complete: false };
   }
   const finished = async (rows: typeof snapshots): Promise<StoredMarket> => ({
-    card: await applySlabEstimatesToCard(await applyMarketSnapshotToCard(bare, rows)),
+    card: await applySlabEstimatesToCard(await applyMarketSnapshotToCard(bare, rows, daily)),
     complete: true,
   });
 
   const stored = snapshots.get(card.slug);
   if (await isCardLookupDue(card, stored)) {
     return {
-      card: await applyMarketSnapshotToCard(bare, snapshots),
+      card: await applyMarketSnapshotToCard(bare, snapshots, daily),
       complete: false,
       lookUp: async () => {
         const found = await lookUpCard(card, stored);
@@ -80,7 +100,7 @@ export async function withStoredMarket(
         }
         // Still running means its answer is on the way, so nothing is guessed yet.
         return (await isCardLookupDue(card, stored))
-          ? { card: await applyMarketSnapshotToCard(bare, snapshots), complete: false }
+          ? { card: await applyMarketSnapshotToCard(bare, snapshots, daily), complete: false }
           : finished(snapshots);
       },
     };

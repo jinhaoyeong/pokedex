@@ -779,6 +779,70 @@ export function classifyLocalizedPriceChartingSetSlug(
   return "unknown";
 }
 
+/** English names of Japanese releases that have no market profile above. */
+const OTHER_SET_ENGLISH_NAMES: Record<string, string> = {
+  ADV1: "ADV Expansion Pack",
+  ADV2: "Miracle of the Desert",
+  ADV3: "Rulers of the Heavens",
+  ADV4: "Magma VS Aqua: Two Ambitions",
+  ADV5: "Undone Seal",
+  CP1: "Magma Gang vs Aqua Gang: Double Crisis",
+  E1: "Base Expansion Pack",
+  E2: "The Town on No Map",
+  E3: "Wind from the Sea",
+  E4: "Split Earth",
+  E5: "Mysterious Mountains",
+  L1A: "HeartGold Collection",
+  L1B: "SoulSilver Collection",
+  L2: "Reviving Legends",
+  L3: "Clash at the Summit",
+  LL: "Lost Link",
+  MBG: "Starter Set MEGA Mega Gengar ex",
+  MC: "Start Deck 100 Battle Collection",
+  PCG1: "Flight of Legends",
+  PCG2: "Clash of the Blue Sky",
+  PCG3: "Rocket Gang Strikes Back",
+  PCG4: "Golden Sky, Silvery Ocean",
+  PCG5: "Mirage Forest",
+  PCG6: "Holon Research Tower",
+  PCG7: "Holon Phantom",
+  PCG8: "Miracle Crystal",
+  PCG9: "Offense and Defense of the Furthest Ends",
+  PCG10: "World Champions Pack",
+  S1A: "VMAX Rising",
+  S2A: "Explosive Walker",
+  S5A: "Peerless Fighters",
+  "SM1+": "Sun & Moon Strength Expansion Pack",
+  "SM2+": "Facing a New Trial",
+  "SM3+": "Shining Legends",
+  "SM4+": "GX Battle Boost",
+  "SM5+": "Ultra Force",
+  SMP2: "Detective Pikachu",
+  SN10A: "GG End",
+  SN11: "Miracle Twin",
+  SM10B: "Sky Legend",
+  SM6B: "Champion Road",
+  SM9B: "Full Metal Wall",
+  SVK: "Stellar Miracle Deck Build Box",
+  SVLN: "Sylveon ex Stellar Tera Type Starter Set",
+  SVLS: "Ceruledge ex Stellar Tera Type Starter Set",
+  VS1: "Pokemon VS",
+  WCS23: "World Championships 2023 Yokohama Deck: Pikachu",
+  WEB1: "Pokemon Web",
+  XY1A: "Collection X",
+  XY1B: "Collection Y",
+  XY2: "Wild Blaze",
+  XY3: "Rising Fist",
+  XY4: "Phantom Gate",
+  XY5A: "Gaia Volcano",
+  XY6: "Emerald Break",
+  XY8A: "Blue Shock",
+  XY8B: "Red Flash",
+  XY9: "Rage of the Broken Heavens",
+  XY10: "Awakening Psychic King",
+  XY11A: "Fever-Burst Fighter",
+};
+
 export function resolveLocalizedSetEnglishName(
   setIdOrCode: string,
   apiEnglishName?: string | null,
@@ -788,7 +852,7 @@ export function resolveLocalizedSetEnglishName(
     return profileName;
   }
 
-  return apiEnglishName?.trim() || undefined;
+  return apiEnglishName?.trim() || OTHER_SET_ENGLISH_NAMES[setIdOrCode.trim().toUpperCase()];
 }
 
 export function getSetMarketAliases(

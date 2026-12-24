@@ -1391,6 +1391,91 @@ a.mo-sale-type:hover {
   text-underline-offset: 3px;
 }
 
+/* ---------- Price comparison ---------- */
+
+.mc {
+  margin-bottom: 1.25rem;
+}
+
+.mc-grades {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 1rem var(--pad);
+}
+
+.mc-grade {
+  min-height: 2.25rem;
+  border: 1px solid var(--rule-strong);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 0 0.75rem;
+  color: var(--sheet-dim);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+
+.mc-grade:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mc-grade[aria-pressed="true"] {
+  border-color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.mc-grade:focus-visible,
+.mc-link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.mc-quotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mc-quote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  border-top: 1px solid var(--rule);
+  padding: 0.85rem var(--pad);
+}
+
+.mc-lowest {
+  margin: 0.25rem 0 0;
+  color: var(--sheet-dim);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.mc-sites {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--rule);
+  padding: 1rem var(--pad) 1.1rem;
+}
+
+.mc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.1rem;
+  margin: 0;
+}
+
+.mc-link {
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ---------- Stated absences ---------- */
 
 /* "No graded slab values yet", "Population source did not expose usable

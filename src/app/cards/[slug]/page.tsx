@@ -5,7 +5,7 @@ import { CardDetailLoader } from "@/components/card/card-detail-loader";
 import { CardDetailSkeleton } from "@/components/card/card-detail-skeleton";
 import { getCardCatalogCached } from "@/lib/card-catalog";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
-import { readStoredCard, withStoredMarket } from "@/lib/market/stored-card-market.server";
+import { startStoredRead, withStoredMarket } from "@/lib/market/stored-card-market.server";
 import type { TcgCard } from "@/types/pokemon";
 
 export const dynamic = "force-dynamic";
@@ -37,10 +37,7 @@ async function CardDetailServer({ slug }: { slug: string }) {
   let needsLookup = false;
 
   // Asked for at once, so the stored prices are usually here before the identity is.
-  const stored = {
-    slug,
-    snapshots: readStoredCard(slug).catch(() => null),
-  };
+  const stored = startStoredRead(slug);
 
   try {
     const lookup = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 1_500 });

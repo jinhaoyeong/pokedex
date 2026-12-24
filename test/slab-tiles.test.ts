@@ -38,6 +38,16 @@ test("tiles group counts, real prices and sales by grader, best grade first", ()
   );
 });
 
+test("an estimate is kept apart from real prices, and gives way to one", () => {
+  const estimate = price("PSA 10", 480, { evidenceType: "estimate" });
+  const tileFor = (gradedPrices: GradedPrice[]) =>
+    buildSlabTileGroups({ gradedPrices, psaPopulation: census() })[0].tiles[0];
+  const alone = tileFor([estimate]);
+  assert.deepEqual([alone.priceUsd, alone.estimateUsd], [null, 480]);
+  const real = tileFor([estimate, price("PSA 10", 500)]);
+  assert.deepEqual([real.priceUsd, real.estimateUsd], [500, null]);
+});
+
 test("combined and collection counts are never shown as one grader's population", () => {
   const combined = census({ totalCertified: 50, grades: [{ grade: "PSA+CGC 10", count: 50 }] });
   assert.deepEqual(buildSlabTileGroups({ gradedPrices: [], psaPopulation: combined }), []);

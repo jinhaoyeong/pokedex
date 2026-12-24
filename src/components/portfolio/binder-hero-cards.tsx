@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { HoloTilt } from "@/components/fx/holo-tilt";
+import { formatCardDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
 import type { TcgCard } from "@/types/pokemon";
 
@@ -111,7 +112,7 @@ export function BinderHeroCards({ cards }: { cards: TcgCard[] }) {
           <HoloTilt className="hero-real-card-inner absolute inset-0 overflow-hidden rounded-[inherit]" max={18}>
             <Image
               src={card.image}
-              alt={card.name}
+              alt={formatCardDisplayName(card)}
               fill
               sizes="360px"
               priority={index === 0}
@@ -121,7 +122,7 @@ export function BinderHeroCards({ cards }: { cards: TcgCard[] }) {
             <span className="holo-weave" aria-hidden="true" />
           </HoloTilt>
           <span className="hero-card-label">
-            <strong>{card.name}</strong>
+            <strong>{formatCardDisplayName(card)}</strong>
             <span>
               {card.setCode} #{card.collectorNumber}
             </span>

@@ -17,6 +17,7 @@ import {
   vector,
 } from "drizzle-orm/pg-core";
 
+import type { CatalogPrices } from "@/lib/market/catalog-market";
 import type { SnapshotMarket, SnapshotPsa } from "@/lib/market/market-snapshot";
 import type { TcgCard } from "@/types/pokemon";
 
@@ -355,6 +356,31 @@ export const marketLookupUsage = pgTable(
     pausedUntil: timestamp("paused_until", { withTimezone: true }),
   },
   (table) => [primaryKey({ columns: [table.kind, table.day] })],
+);
+
+/** Which of our sets a TCGplayer group is, and which of its products is which card. */
+export const tcgplayerGroups = pgTable("tcgplayer_groups", {
+  groupId: integer("group_id").primaryKey(),
+  categoryId: integer("category_id").notNull(),
+  name: text("name").notNull(),
+  /** Null when no set of ours matches, such as a jumbo card collection. */
+  setId: text("set_id"),
+  products: jsonb("products").$type<Record<string, string>>().notNull().default({}),
+  productsAt: timestamp("products_at", { withTimezone: true }),
+  pricesAsOf: timestamp("prices_as_of", { withTimezone: true }),
+});
+
+/** TCGplayer's market price for every card it lists, refreshed daily. */
+export const catalogPrices = pgTable(
+  "catalog_prices",
+  {
+    slug: text("slug").primaryKey(),
+    productId: integer("product_id").notNull(),
+    groupId: integer("group_id").notNull(),
+    prices: jsonb("prices").$type<CatalogPrices>().notNull(),
+    asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("catalog_prices_group_idx").on(table.groupId)],
 );
 
 export const cardsCatalog = pgTable(

@@ -120,6 +120,13 @@
       "when": 1788643200000,
       "tag": "0016_live_market_lookups",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1788729600000,
+      "tag": "0017_catalog_prices",
+      "breakpoints": true
     }
   ]
 }

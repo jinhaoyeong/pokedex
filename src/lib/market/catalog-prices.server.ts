@@ -1,0 +1,38 @@
+import "server-only";
+
+import { inArray } from "drizzle-orm";
+
+import { withCacheDb } from "@/db/safe-db";
+import { catalogPrices } from "@/db/schema";
+import type { CatalogPrice } from "@/lib/market/catalog-market";
+
+/**
+ * The daily TCGplayer price of any card, whether or not somebody has opened it.
+ * Filled by `tcgplayer-sync.server.ts`. A slow or missing database means none.
+ */
+export async function loadCatalogPrices(
+  slugs: string[],
+  timeoutMs = 1_000,
+): Promise<Map<string, CatalogPrice>> {
+  // One row holds every edition. Some links also name an English card with its language in front.
+  const stored = (slug: string) => slug.replace(/^en--/, "").replace(/-(?:1st-edition|unlimited)$/, "");
+  const rows = slugs.length
+    ? await withCacheDb(
+        (db) =>
+          db
+            .select()
+            .from(catalogPrices)
+            .where(inArray(catalogPrices.slug, [...new Set(slugs.map(stored))])),
+        { timeoutMs },
+      )
+    : null;
+  const bySlug = new Map((rows ?? []).map((row) => [row.slug, row]));
+  return new Map(
+    slugs.flatMap((slug): Array<[string, CatalogPrice]> => {
+      const row = bySlug.get(stored(slug));
+      return row
+        ? [[slug, { productId: row.productId, prices: row.prices, asOf: row.asOf.toISOString() }]]
+        : [];
+    }),
+  );
+}

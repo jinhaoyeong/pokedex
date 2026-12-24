@@ -1,5 +1,5 @@
 import { ListCardImage } from "@/components/card/list-card-image";
-import { formatCardDisplayName } from "@/lib/card-display-name";
+import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import type { TcgCard } from "@/types/pokemon";
 
 /**
@@ -46,7 +46,7 @@ export function CardDetailSkeleton({ card }: { card?: TcgCard }) {
             {card ? (
               <>
                 <p className="cd-set-line">
-                  {card.setName} #{card.collectorNumber}
+                  {formatSetDisplayName(card)} #{card.collectorNumber}
                 </p>
                 <h1 className="cd-title">{formatCardDisplayName(card)}</h1>
                 <p className="cd-subtitle">Getting live prices…</p>

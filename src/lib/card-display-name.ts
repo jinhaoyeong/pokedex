@@ -21,51 +21,53 @@ const SHORT_LANGUAGE_TAGS: Record<CardLanguageCode, string> = {
   th: "TH",
 };
 
-function parseEnglishFromBilingualName(name: string): string | null {
-  const match = name.trim().match(/\(([^)]+)\)\s*$/);
-
-  return match?.[1]?.trim() || null;
+/** Has no Japanese, Chinese or Korean characters. */
+export function isEnglish(name: string) {
+  return !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(name);
 }
 
-function resolveEnglishCardName(card: Pick<TcgCard, "name" | "englishName" | "localizedName">) {
-  const explicitEnglish = card.englishName?.trim();
-
-  if (explicitEnglish) {
-    return explicitEnglish;
+/** The English in "Pikachu" or "ピカチュウ (Pikachu)", if there is any. */
+export function englishPart(name: string | null | undefined): string | undefined {
+  const whole = name?.trim();
+  if (!whole || isEnglish(whole)) {
+    return whole || undefined;
   }
-
-  const fromBilingual = parseEnglishFromBilingualName(card.name);
-
-  if (fromBilingual) {
-    return fromBilingual;
-  }
-
-  if (card.localizedName?.trim() && card.localizedName.trim() !== card.name.trim()) {
-    const fromLocalizedBilingual = parseEnglishFromBilingualName(card.localizedName);
-
-    if (fromLocalizedBilingual) {
-      return fromLocalizedBilingual;
-    }
-  }
-
-  return card.name.trim();
+  const bracketed = whole.match(/\(([^)]+)\)\s*$/)?.[1]?.trim();
+  return bracketed && isEnglish(bracketed) ? bracketed : undefined;
 }
 
 /**
- * Search/list display: English cards use their name; localized prints show
- * English first with a short language tag, e.g. "Pikachu (JP)".
+ * How a card is named everywhere: English cards by their name, other prints by
+ * their English name with a short language tag, e.g. "Pikachu (JP)".
  */
 export function formatCardDisplayName(
-  card: Pick<TcgCard, "language" | "name" | "englishName" | "localizedName">,
+  card: Pick<TcgCard, "name" | "englishName" | "localizedName"> & Partial<Pick<TcgCard, "language">>,
 ): string {
-  if (card.language === "en") {
+  if (!card.language || card.language === "en") {
     return card.name;
   }
 
-  const englishName = resolveEnglishCardName(card);
+  const englishName =
+    englishPart(card.englishName) ??
+    englishPart(card.name) ??
+    englishPart(card.localizedName) ??
+    card.name.trim();
+  if (/\([A-Z]{2}\)$/.test(englishName)) {
+    return englishName;
+  }
   const languageTag = SHORT_LANGUAGE_TAGS[card.language] ?? card.language.toUpperCase();
 
   return `${englishName} (${languageTag})`;
+}
+
+/** The set in English, whatever language the card is printed in. */
+export function formatSetDisplayName(
+  card: Pick<TcgCard, "setName" | "setEnglishName"> & Partial<Pick<TcgCard, "language">>,
+) {
+  if (!card.language || card.language === "en") {
+    return card.setName;
+  }
+  return englishPart(card.setEnglishName) ?? englishPart(card.setName) ?? card.setName;
 }
 
 export function formatCardLanguageTag(language: CardLanguageCode) {

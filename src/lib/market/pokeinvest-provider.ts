@@ -9,11 +9,13 @@ import {
 import { isSamePrint } from "@/lib/market/market-snapshot";
 import { CRAWLER_USER_AGENT, PublicPageBlockedError } from "@/lib/public-page-fetch";
 import { POKEINVEST_SOURCE, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
+import { marketplaceQuotes } from "@/lib/market/price-comparison";
 import { compareSpecies } from "@/lib/pokemon-name-db.server";
 import type {
   ActiveListing,
   GradedPrice,
   GradingService,
+  MarketQuote,
   PsaPopulationSnapshot,
   SaleRecord,
   TcgCard,
@@ -25,10 +27,11 @@ import type {
  *
  * Search answers with the PSA 10 price and PSA total of up to 25 cards, 300
  * times a day. Prices at every grade, counts at every grade and recent sales
- * cost one call each. Without a key that is 30 short price answers a day plus 50
- * calls a day for everything else; POKEINVEST_API_KEY replaces those two with a
- * monthly allowance. Every limit is per day and is never worked around: the
- * first refusal ends that kind of request for the run.
+ * cost one call each. Its hosted tools (https://www.pokeinvest.io/mcp) answer
+ * the same by card name, and count towards the same 300 as searches. Without a
+ * key there are also 30 short price answers and 50 plain calls a day;
+ * POKEINVEST_API_KEY replaces it all with a monthly allowance. No limit is ever
+ * worked around: the first refusal ends that kind of request for the run.
  * Its terms allow storing and showing the numbers when the screen credits
  * PokeInvest, and forbid passing on the raw data, so never commit the database.
  */
@@ -39,7 +42,10 @@ const MIN_INTERVAL_MS = 1_500;
 const SEARCH_LIMIT = 25;
 /** Enough for a recent-sales list without holding PokeInvest's full record. */
 const SALES_LIMIT = 20;
+/** Read for the median per marketplace; only the medians are kept. */
+const SALES_READ = 150;
 const SALES_DAYS = 365;
+const MARKET_SALES_DAYS = 90;
 /** Cards of a set that must agree before its numbering is trusted without a name. */
 const MIN_NUMBERING_MATCHES = 3;
 
@@ -59,6 +65,19 @@ export type PokeInvestSearchCard = {
 
 export type PokeInvestPrices = {
   pokeinvest_id?: string;
+  /** Only the hosted tools say which card they answered for. */
+  name?: string;
+  set_name?: string;
+  page_url?: string | null;
+  tcgplayer_id?: string | null;
+  other_printings?: Array<{ name?: string; pokeinvest_id?: string }>;
+  ungraded?: {
+    basis?: "median" | "last";
+    median_usd?: number | null;
+    low_usd?: number | null;
+    sales?: number;
+    newest_sale?: { date?: string | null } | null;
+  } | null;
   graded?: Array<{
     grader?: string;
     grade?: string;
@@ -67,7 +86,7 @@ export type PokeInvestPrices = {
     sales?: number;
     newest_sale?: { date?: string | null } | null;
   }>;
-  population?: { cgc_total?: number | null };
+  population?: { cgc_total?: number | null; psa_total?: number | null };
   best_live_listing?: {
     grade?: string;
     total_usd?: number;
@@ -103,6 +122,8 @@ export type PokeInvestPsa = {
   population: PsaPopulationSnapshot | null;
   lowestListing: ActiveListing | null;
   cgcTotal?: number;
+  /** What ungraded copies sell for, across every marketplace PokeInvest reads. */
+  rawQuote?: MarketQuote;
 };
 
 /** The parts of a card's slab data that are due, one call each. */
@@ -126,6 +147,7 @@ export type LivePokeInvest = {
   refused: (allowance: PokeInvestAllowance, retryAfterMs: number | null) => Promise<void>;
 };
 
+/** `search` covers searches and the hosted tools, which PokeInvest counts together. */
 export type PokeInvestAllowance = "search" | "answers" | "calls";
 
 /** The day's (or month's) allowance for this kind of request is used up. */
@@ -304,31 +326,49 @@ export function readPokeInvestSales(
   match: PokeInvestMatch,
   answer: PokeInvestSales | null,
 ): SaleRecord[] {
-  return (answer?.sales ?? []).flatMap((sale): SaleRecord[] => {
-    const slab = gradeLabel(sale.grader, sale.grade);
-    // A slab from a grader the app does not know must not be shown as a raw sale.
-    if (!sale.date || !positive(sale.price_usd) || sale.status === "held" || (sale.grader && !slab)) {
-      return [];
-    }
+  return countedSales(answer).slice(0, SALES_LIMIT).map(({ sale, slab }): SaleRecord => {
     const saleType = (["auction", "best_offer", "marketplace"] as const).find(
       (type) => type === sale.sale_type,
     );
-    return [
-      {
-        date: sale.date,
-        title: sale.title?.trim() || match.name,
+    return {
+      date: sale.date!,
+      title: sale.title?.trim() || match.name,
+      condition: slab?.grade ?? "Ungraded",
+      price: sale.price_usd!,
+      source: sale.platform?.trim() || "Marketplace",
+      service: slab?.service ?? "RAW",
+      evidenceType: "sold_comp",
+      sourceUrl: pageUrl(match),
+      ...(sale.url?.startsWith("https://") ? { listingUrl: sale.url } : {}),
+      ...(saleType ? { saleType } : {}),
+      ...(sale.outlier ? { warning: "Far from other sales at this grade" } : {}),
+    };
+  });
+}
+
+/** Sales that can be shown. A slab from a grader the app does not know must not pass for a raw sale. */
+function countedSales(answer: PokeInvestSales | null) {
+  return (answer?.sales ?? []).flatMap((sale) => {
+    const slab = gradeLabel(sale.grader, sale.grade);
+    return !sale.date || !positive(sale.price_usd) || sale.status === "held" || (sale.grader && !slab)
+      ? []
+      : [{ sale, slab }];
+  });
+}
+
+/** What each marketplace's own recent sales come to, grade by grade. */
+export function readMarketplaceQuotes(answer: PokeInvestSales | null, nowMs: number): MarketQuote[] {
+  const since = new Date(nowMs - MARKET_SALES_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return marketplaceQuotes(
+    countedSales(answer)
+      .filter(({ sale }) => sale.date! >= since && !sale.outlier && sale.platform?.trim())
+      .map(({ sale, slab }) => ({
+        source: sale.platform!.trim(),
         condition: slab?.grade ?? "Ungraded",
         price: sale.price_usd!,
-        source: sale.platform?.trim() || "Marketplace",
-        service: slab?.service ?? "RAW",
-        evidenceType: "sold_comp",
-        sourceUrl: pageUrl(match),
-        ...(sale.url?.startsWith("https://") ? { listingUrl: sale.url } : {}),
-        ...(saleType ? { saleType } : {}),
-        ...(sale.outlier ? { warning: "Far from other sales at this grade" } : {}),
-      },
-    ];
-  });
+        date: sale.date!,
+      })),
+  );
 }
 
 export function readPokeInvestPsa(
@@ -376,13 +416,29 @@ export function readPokeInvestPsa(
       ? [{ grade: `PSA ${grade}`, count, service: "PSA" as const, evidenceType: "population" as const, sourceUrl }]
       : [];
   });
-  const total = positive(counts.total) || positive(match.psa_population);
+  // The price answer carries the PSA total too, which a search match may be missing.
+  const total =
+    positive(counts.total) ||
+    positive(prices?.population?.psa_total) ||
+    positive(match.psa_population);
+  const raw = prices?.ungraded;
   const lastRead = census?.psa_last_updated ?? null;
 
   return {
     gradedPrices,
     lowestListing: readListing(prices, match.name),
     cgcTotal: positive(prices?.population?.cgc_total) || undefined,
+    rawQuote: positive(raw?.median_usd)
+      ? {
+          source: POKEINVEST_SOURCE,
+          grade: "Ungraded",
+          priceUsd: raw!.median_usd!,
+          basis: "sales",
+          saleCount: raw!.sales,
+          asOf: raw!.newest_sale?.date ?? new Date().toISOString().slice(0, 10),
+          url: sourceUrl,
+        }
+      : undefined,
     population: total
       ? {
           status: "verified",
@@ -402,8 +458,28 @@ export function readPokeInvestPsa(
   };
 }
 
+/** A call to one of the hosted tools, or a path of the plain API. */
+type PokeInvestCall = string | { tool: string; arguments: Record<string, string | number> };
+
+type ToolAnswer = {
+  error?: { message?: string };
+  result?: { isError?: boolean; structuredContent?: Record<string, unknown> };
+};
+
+/** The tool's own answer, or null when it knows no such card. */
+function readToolAnswer({ error, result }: ToolAnswer) {
+  const problem = error?.message ?? (result?.isError ? String(result.structuredContent?.error ?? "") : null);
+  if (problem !== null && /\b(limit|quota|allowance|too many)\b/i.test(problem)) {
+    throw new PokeInvestAllowanceError(problem, null);
+  }
+  if (error) {
+    throw new Error(`PokeInvest could not answer: ${problem}`);
+  }
+  return result?.isError ? null : (result?.structuredContent ?? null);
+}
+
 async function request<T>(
-  pathname: string,
+  call: PokeInvestCall,
   minIntervalMs: number,
   live?: LivePokeInvest,
 ): Promise<T | null> {
@@ -414,8 +490,26 @@ async function request<T>(
       ? { minIntervalMs: 0, bypassQueue: true }
       : { minIntervalMs: Math.max(minIntervalMs, MIN_INTERVAL_MS) },
     async () => {
-      const response = await fetch(`${POKEINVEST_URL}/api/${pathname}`, {
-        headers: { "User-Agent": CRAWLER_USER_AGENT, ...(key ? { "X-API-Key": key } : {}) },
+      const isTool = typeof call !== "string";
+      const response = await fetch(`${POKEINVEST_URL}/${isTool ? "mcp" : `api/${call}`}`, {
+        headers: {
+          "User-Agent": CRAWLER_USER_AGENT,
+          ...(key ? { "X-API-Key": key } : {}),
+          ...(isTool
+            ? { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }
+            : {}),
+        },
+        ...(isTool
+          ? {
+              method: "POST",
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: call.tool, arguments: call.arguments },
+              }),
+            }
+          : {}),
         signal: AbortSignal.timeout(live?.timeoutMs ?? TIMEOUT_MS),
       }).catch((error) => {
         recordHostFailure(HOST, { threshold: 5, cooldownMs: 5 * 60_000 });
@@ -437,12 +531,50 @@ async function request<T>(
         const message = `PokeInvest returned HTTP ${response.status}`;
         throw refused ? new PublicPageBlockedError(response.status, message) : new Error(message);
       }
-      const body = (await response.json()) as T;
+      const body = await response.json();
       recordHostSuccess(HOST);
-      return body;
+      return (isTool ? readToolAnswer(body as ToolAnswer) : body) as T | null;
     },
   );
 }
+
+/**
+ * Which of the cards in an opened answer is this print. Set, number, variant and
+ * name have to agree, as in a search. TCGplayer's own product number proves the
+ * card on its own, which covers sets the two sites name differently.
+ */
+export function matchOpenedCard(
+  card: TcgCard,
+  opened: PokeInvestPrices,
+  tcgplayerId?: number | null,
+): PokeInvestSearchCard | null {
+  const printings = [
+    { name: opened.name, pokeinvest_id: opened.pokeinvest_id, page_url: opened.page_url },
+    ...(opened.other_printings ?? []),
+  ];
+  const listed = printings.flatMap((printing): PokeInvestSearchCard[] =>
+    printing.name && printing.pokeinvest_id
+      ? [
+          {
+            id: printing.pokeinvest_id,
+            name: printing.name,
+            number: printing.name.match(/#(\S+)$/)?.[1] ?? null,
+            set: (opened.set_name ?? "").replace(/^Pok[eé]mon\s+/i, ""),
+            type: "card",
+            page_url: "page_url" in printing ? (printing.page_url as string | null) : null,
+          },
+        ]
+      : [],
+  );
+  const matched = matchPokeInvestCard(card, listed);
+  if (matched || !tcgplayerId || opened.tcgplayer_id !== String(tcgplayerId)) {
+    return matched;
+  }
+  const sameVariant = listed.filter((entry) => readCandidate(entry).variant === variantFor(card));
+  return sameVariant.length === 1 ? sameVariant[0] : null;
+}
+
+const SALES = { days: SALES_DAYS, limit: SALES_READ };
 
 function setSearchQuery(card: TcgCard) {
   return `${card.language === "ja" ? "Japanese " : ""}${card.setEnglishName}`;
@@ -464,10 +596,15 @@ export function createPokeInvestLookup(
   printsInSet: (card: TcgCard) => SetPrint[] = () => [],
   live?: LivePokeInvest,
 ) {
-  const spent: Record<PokeInvestAllowance, boolean> = { search: false, answers: false, calls: false };
+  const hasKey = Boolean(process.env.POKEINVEST_API_KEY?.trim());
+  const spent: Record<PokeInvestAllowance, boolean> = {
+    search: false,
+    answers: false,
+    calls: false,
+  };
   const sets = new Map<string, Promise<PokeInvestSearchCard[]>>();
 
-  const ask = async <T>(allowance: PokeInvestAllowance, pathname: string) => {
+  const ask = async <T>(allowance: PokeInvestAllowance, call: PokeInvestCall) => {
     if (spent[allowance]) {
       return null;
     }
@@ -476,7 +613,7 @@ export function createPokeInvestLookup(
       return null;
     }
     try {
-      return await request<T>(pathname, minIntervalMs, live);
+      return await request<T>(call, minIntervalMs, live);
     } catch (error) {
       if (!(error instanceof PokeInvestAllowanceError)) {
         throw error;
@@ -487,13 +624,23 @@ export function createPokeInvestLookup(
     }
   };
 
-  const detail = async <T extends { pokeinvest_id?: string }>(kind: string, id: string, query = "") => {
-    const answer = await ask<T>("calls", `${kind}/${encodeURIComponent(id)}${query}`);
+  const TOOLS = { prices: "get_card_prices", population: "get_population", sales: "get_sales" };
+
+  const detail = async <T extends { pokeinvest_id?: string }>(
+    kind: keyof typeof TOOLS,
+    id: string,
+    options: Record<string, number> = {},
+  ) => {
+    const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]));
+    let answer = await ask<T>("calls", `${kind}/${encodeURIComponent(id)}${query.size ? `?${query}` : ""}`);
+    if (!answer && spent.calls && !hasKey) {
+      answer = await ask<T>("search", { tool: TOOLS[kind], arguments: { card: id, ...options } });
+    }
     return answer?.pokeinvest_id === id ? answer : null;
   };
 
   const prices = async (id: string): Promise<PokeInvestPrices | null> => {
-    if (!process.env.POKEINVEST_API_KEY?.trim()) {
+    if (!hasKey) {
       const answer = await ask<PokeInvestPrices & { card?: { id?: string } }>(
         "answers",
         `price?${new URLSearchParams({ q: id })}`,
@@ -535,6 +682,27 @@ export function createPokeInvestLookup(
     /** The answer to one search, for matching several cards against it. */
     searchCards: search,
 
+    /**
+     * Every grade of whatever card a name fits best, in one call. Null when there is
+     * no allowance left. What came back still has to be checked with `pickOpened`.
+     */
+    async open(name: string): Promise<PokeInvestPrices | null> {
+      if (isHostCircuitOpen(HOST)) {
+        throw new Error("PokeInvest is refusing or failing requests");
+      }
+      return ask<PokeInvestPrices>("search", { tool: TOOLS.prices, arguments: { card: name } });
+    },
+
+    /** The opened answer if it is this exact print, or the print's own answer when it is listed beside it. */
+    async pickOpened(card: TcgCard, opened: PokeInvestPrices, tcgplayerId?: number | null) {
+      const found = matchOpenedCard(card, opened, tcgplayerId);
+      if (!found || found.id === opened.pokeinvest_id) {
+        return found && { match: found, prices: opened };
+      }
+      const answer = await detail<PokeInvestPrices>("prices", found.id);
+      return answer && { match: { ...found, page_url: answer.page_url }, prices: answer };
+    },
+
     async find(card: TcgCard): Promise<PokeInvestSearchCard | null> {
       const query = exactSearchQuery(card);
       if (!query) {
@@ -563,26 +731,21 @@ export function createPokeInvestLookup(
         // A visitor is waiting, and one slow part must not cost the others.
         const [census, sales, answer] = await Promise.all([
           due.census ? detail<PokeInvestPopulation>("population", match.id).catch(() => null) : null,
-          due.sales
-            ? detail<PokeInvestSales>("sales", match.id, `?days=${SALES_DAYS}&limit=${SALES_LIMIT}`).catch(() => null)
-            : null,
+          due.sales ? detail<PokeInvestSales>("sales", match.id, SALES).catch(() => null) : null,
           due.prices ? prices(match.id).catch(() => null) : null,
         ]);
         return { census, sales, prices: answer };
       }
       return {
         census: due.census ? await detail<PokeInvestPopulation>("population", match.id) : null,
-        sales: due.sales
-          ? await detail<PokeInvestSales>("sales", match.id, `?days=${SALES_DAYS}&limit=${SALES_LIMIT}`)
-          : null,
+        sales: due.sales ? await detail<PokeInvestSales>("sales", match.id, SALES) : null,
         prices: due.prices ? await prices(match.id) : null,
       };
     },
 
     /** Whether the remaining allowance can answer for any of these parts. */
     canCollect(due: PokeInvestParts) {
-      const hasAnswers = !spent.answers && !process.env.POKEINVEST_API_KEY?.trim();
-      return !spent.calls || (due.prices && hasAnswers);
+      return !spent.calls || (!hasKey && (!spent.search || (due.prices && !spent.answers)));
     },
   };
 }

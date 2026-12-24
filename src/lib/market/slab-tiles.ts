@@ -1,4 +1,5 @@
 import { isEstimatedGradePrice } from "@/lib/market/grade-row-merge";
+import { psaPopulationSearchHref } from "@/lib/market/population-search";
 import { usesEnglishParallelPsaPopulation } from "@/lib/psa-population-attribution";
 import type {
   ActiveListing,
@@ -15,8 +16,10 @@ export type SlabTile = {
   label: string;
   /** Copies at this grade, or null when nobody has published a count. */
   count: number | null;
-  /** Real price only. Estimates stay in the grade table, where they are labelled. */
+  /** A real price. */
   priceUsd: number | null;
+  /** Worked out from the raw price, and only set while no real one is known. */
+  estimateUsd: number | null;
 };
 
 export type SlabTileGroup = {
@@ -51,7 +54,7 @@ type SlabSource = {
   recentSales?: SaleRecord[];
 };
 
-/** Every grade with a count, a real price or a recorded sale, grouped by grader, best grade first. */
+/** Every grade with a count, a price, an estimate or a recorded sale, grouped by grader, best grade first. */
 export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
   const tiles = new Map<string, SlabTile & { service: string; rank: number }>();
   const tileFor = (grade: string) => {
@@ -67,6 +70,7 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
         label: tier ? `${number} ${tier}` : number,
         count: null,
         priceUsd: null,
+        estimateUsd: null,
         // A Pristine or Black Label 10 stands above a plain 10.
         rank: Number(number) + (tier ? 0.1 : 0),
       };
@@ -83,9 +87,9 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
     }
   }
   for (const price of card.gradedPrices) {
-    const tile = price.value > 0 && !isEstimatedGradePrice(price) ? tileFor(price.grade) : null;
+    const tile = price.value > 0 ? tileFor(price.grade) : null;
     if (tile) {
-      tile.priceUsd = price.value;
+      tile[isEstimatedGradePrice(price) ? "estimateUsd" : "priceUsd"] = price.value;
     }
   }
   for (const sale of card.recentSales ?? []) {
@@ -105,14 +109,25 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
           : service === "PSA"
             ? census?.latestPsaTotal
             : null;
-    const total = Math.max(counted, published ?? 0) || null;
+    // A PSA-only census counts half grades in its total that it does not list.
+    const listed =
+      service === "PSA" && census?.grades.every(({ grade }) => grade.startsWith("PSA "))
+        ? census.totalCertified
+        : null;
+    const total = Math.max(counted, published ?? 0, listed ?? 0) || null;
     return own.length || total
       ? [
           {
             service,
             total,
-            countsAreOlder: counted > 0 && (total ?? 0) > counted,
-            tiles: own.map(({ grade, label, count, priceUsd }) => ({ grade, label, count, priceUsd })),
+            countsAreOlder: counted > 0 && (published ?? 0) > counted,
+            tiles: own.map(({ grade, label, count, priceUsd, estimateUsd }) => ({
+              grade,
+              label,
+              count,
+              priceUsd,
+              estimateUsd: priceUsd === null ? estimateUsd : null,
+            })),
           },
         ]
       : [];
@@ -137,4 +152,26 @@ export function saleTypeLabel(sale: Pick<SaleRecord, "saleType">) {
 
 export function ebaySearchHref(query: string) {
   return `https://www.ebay.com/sch/i.html?${new URLSearchParams({ _nkw: query })}`;
+}
+
+function onSite(site: string, query: string) {
+  return `https://www.google.com/search?${new URLSearchParams({ q: `site:${site} ${query}` })}`;
+}
+
+/**
+ * Price sites that do not let other apps copy their numbers, so the visitor
+ * opens them. The first three have no search address of their own to link to.
+ */
+export function otherPriceSites(query: string) {
+  return [
+    { name: "Alt", href: onSite("alt.xyz", query) },
+    { name: "Collectr", href: onSite("getcollectr.com", query) },
+    { name: "Shiny", href: onSite("shiny.com", query) },
+    { name: "PSA population", href: psaPopulationSearchHref(query) },
+    {
+      name: "PriceCharting",
+      href: `https://www.pricecharting.com/search-products?${new URLSearchParams({ q: query, type: "prices" })}`,
+    },
+    { name: "eBay sold", href: `${ebaySearchHref(query)}&LH_Sold=1&LH_Complete=1` },
+  ];
 }

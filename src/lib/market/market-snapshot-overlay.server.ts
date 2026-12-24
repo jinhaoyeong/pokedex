@@ -1,11 +1,15 @@
 import "server-only";
 
 import { collapseSearchResultEditions } from "@/lib/card-finish";
+import { withEnglishName } from "@/lib/english-card-name.server";
+import { marketFromCatalogPrice, withSoldFinish, type CatalogPrice } from "@/lib/market/catalog-market";
+import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import { mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
 import {
   applySnapshotMarket,
   isFreshTimestamp,
   withSnapshotMarket,
+  type SnapshotMarket,
   type SnapshotPsa,
 } from "@/lib/market/market-snapshot";
 import { loadMomentumSnapshots, loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
@@ -22,6 +26,7 @@ import type {
   CardLanguageFilter,
   GradedPrice,
   LiveSearchResponse,
+  MarketQuote,
   PsaPopulationSnapshot,
   SaleRecord,
   SearchResult,
@@ -40,7 +45,7 @@ export async function getSnapshotTrendingResponse(
     market && card.imageStatus !== "placeholder"
       ? [
           {
-            card: withSnapshotMarket(card, market),
+            card: withEnglishName(withSnapshotMarket(card, market)),
             score: 0,
             matchReason: LIVE_TRENDING_MATCH_REASON,
           },
@@ -58,14 +63,18 @@ export async function getSnapshotTrendingResponse(
 
 /** Adds stored raw prices and 7-day moves to search and set-browse tiles. */
 export async function overlaySnapshotPrices(results: SearchResult[]): Promise<SearchResult[]> {
-  const snapshots = await loadSnapshots(results.map((result) => result.card.slug));
-  if (!snapshots?.size) {
+  const slugs = results.map((result) => result.card.slug);
+  const [snapshots, daily] = await Promise.all([loadSnapshots(slugs), loadCatalogPrices(slugs)]);
+  if (!snapshots?.size && !daily.size) {
     return results;
   }
 
   return results.map((result) => {
-    const market = snapshots.get(result.card.slug)?.market;
-    return market ? { ...result, card: applySnapshotMarket(result.card, market) } : result;
+    const { slug } = result.card;
+    const stored = snapshots?.get(slug)?.market;
+    const card = stored ? result.card : withSoldFinish(result.card, daily.get(slug));
+    const market = stored ?? marketFromCatalogPrice(daily.get(slug), card);
+    return market ? { ...result, card: applySnapshotMarket(card, market) } : result;
   });
 }
 
@@ -171,17 +180,43 @@ export async function applySnapshotPsaToGradingMarket<T extends PsaSlice>(
   return snapshot?.psa && sameFinish ? withSnapshotPsa(payload, snapshot.psa) : payload;
 }
 
+function withQuotes(card: TcgCard, quotes: MarketQuote[] = []): TcgCard {
+  return quotes.length ? { ...card, marketQuotes: [...(card.marketQuotes ?? []), ...quotes] } : card;
+}
+
+/**
+ * The raw price, with what each marketplace asks for the same finish. The daily
+ * TCGplayer price stands in until a card has been looked up. After that it only
+ * joins the comparison, so the page's main price keeps one source.
+ */
+function withRawMarket(found: TcgCard, stored: SnapshotMarket | null | undefined, daily?: CatalogPrice) {
+  const card = stored ? found : withSoldFinish(found, daily);
+  const market = stored ?? marketFromCatalogPrice(daily, card);
+  if (!market) {
+    return card;
+  }
+  const priced = applySnapshotMarket(card, market);
+  const quotes = market.quotes ?? [];
+  const hasTcgplayer =
+    market.source === "tcgplayer" || quotes.some((quote) => quote.source === "TCGplayer");
+  const added = hasTcgplayer
+    ? null
+    : marketFromCatalogPrice(daily, { ...card, finish: market.finish, marketPriceUsd: market.priceUsd });
+  return withQuotes(priced, [...quotes, ...(added?.quotes ?? [])]);
+}
+
 /** Card detail: stored raw price, slab prices, population and sales, with no outside calls. */
 export async function applyMarketSnapshotToCard(
   card: TcgCard,
   loaded?: Awaited<ReturnType<typeof loadSnapshots>>,
+  daily?: CatalogPrice,
 ): Promise<TcgCard> {
   const snapshot = (loaded ?? (await loadSnapshots([card.slug])))?.get(card.slug);
+  const priced = withRawMarket(card, snapshot?.market, daily);
   if (!snapshot) {
-    return card;
+    return priced;
   }
 
-  const priced = snapshot.market ? applySnapshotMarket(card, snapshot.market) : card;
   // Stored slab data belongs to the crawled finish only. Read from the priced
   // card, because a catalog card's guessed finish is corrected along with its price.
   const sameFinish =
@@ -189,7 +224,11 @@ export async function applyMarketSnapshotToCard(
   if (!snapshot.psa || !sameFinish) {
     return priced;
   }
-  const graded = withSnapshotPsa(priced, snapshot.psa);
+  const { rawQuote, saleQuotes } = snapshot.psa;
+  const graded = withQuotes(withSnapshotPsa(priced, snapshot.psa), [
+    ...(rawQuote ? [rawQuote] : []),
+    ...(saleQuotes ?? []),
+  ]);
   const psaPopulation = graded.psaPopulation ?? priced.psaPopulation;
   return {
     ...graded,

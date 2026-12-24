@@ -19,6 +19,7 @@ import {
   withSnapshotMarket,
   type CrawlTarget,
   type SnapshotMarket,
+  type SnapshotPsa,
 } from "@/lib/market/market-snapshot";
 import {
   readObservations,
@@ -37,10 +38,12 @@ import {
 } from "@/lib/market/pricecharting-provider";
 import {
   createPokeInvestLookup,
+  readMarketplaceQuotes,
   readPokeInvestPsa,
   readPokeInvestSales,
   type PokeInvestLookup,
   type PokeInvestMatch,
+  type PokeInvestPrices,
   type SetPrint,
 } from "@/lib/market/pokeinvest-provider";
 import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
@@ -66,6 +69,8 @@ export type PsaLookup = {
   gradedPrices?: GradedPrice[];
   population?: PsaPopulationSnapshot | null;
   sourceId?: string;
+  /** Set when the lookup brought prices at every grade, not only a summary. */
+  every?: Pick<SnapshotPsa, "lowestListing" | "cgcTotal" | "rawQuote">;
 };
 
 /** Network edges of the crawler, replaceable in tests. */
@@ -185,11 +190,23 @@ async function fetchPsaFromPriceCharting(card: TcgCard, minIntervalMs: number): 
   }
 }
 
-/** The PSA 10 price and PSA total that come with a search match. */
-export function psaFromPokeInvest(match: PokeInvestMatch | null): PsaLookup {
-  const found = match ? readPokeInvestPsa(match, null, null) : null;
+/** What a match knows: the PSA 10 price and PSA total, or every grade when its prices were opened. */
+export function psaFromPokeInvest(
+  match: PokeInvestMatch | null,
+  prices: PokeInvestPrices | null = null,
+): PsaLookup {
+  const found = match ? readPokeInvestPsa(match, prices, null) : null;
   return found?.gradedPrices.length || found?.population
     ? {
+        ...(prices
+          ? {
+              every: {
+                lowestListing: found.lowestListing,
+                cgcTotal: found.cgcTotal,
+                rawQuote: found.rawQuote,
+              },
+            }
+          : {}),
         status: "ok",
         gradedPrices: found.gradedPrices,
         population: found.population,
@@ -429,6 +446,7 @@ export async function crawlCard(
         asOf: quote.asOf,
         weekMove: resolveWeekMove(quote, readObservations(db, slug)),
         priceHistory: observedHistory(db, slug, quote.source),
+        quotes: quote.quotes,
       }
     : undefined;
 
@@ -445,6 +463,7 @@ export async function crawlCard(
             population: lookup.population,
             sourceId: lookup.sourceId,
             fetchedAt: base.attemptedAt,
+            ...(lookup.every ? { ...lookup.every, pricesAt: base.attemptedAt } : {}),
           },
           nowMs,
         )
@@ -551,10 +570,21 @@ export async function crawlSlabDetail(
         sourceId: match.id,
         cgcTotal: read.cgcTotal,
         ...(got.prices
-          ? { gradedPrices: read.gradedPrices, lowestListing: read.lowestListing, pricesAt: at }
+          ? {
+              gradedPrices: read.gradedPrices,
+              lowestListing: read.lowestListing,
+              rawQuote: read.rawQuote,
+              pricesAt: at,
+            }
           : {}),
         ...(got.census ? { population: read.population, censusAt: at } : {}),
-        ...(got.sales ? { recentSales: readPokeInvestSales(match, answer.sales), salesAt: at } : {}),
+        ...(got.sales
+          ? {
+              recentSales: readPokeInvestSales(match, answer.sales),
+              saleQuotes: readMarketplaceQuotes(answer.sales, nowMs),
+              salesAt: at,
+            }
+          : {}),
       },
       nowMs,
     ),

@@ -42,6 +42,7 @@ export function CardMarketOverview({
   onSelectGrade,
   onViewAll,
   isLoadingSales,
+  isCheckingGrades,
 }: {
   card: TcgCard;
   /** Accepted sales, newest first. */
@@ -50,6 +51,8 @@ export function CardMarketOverview({
   onSelectGrade: (grade: string | null) => void;
   onViewAll: () => void;
   isLoadingSales: boolean;
+  /** Slab prices are still being looked up and none are known yet. */
+  isCheckingGrades: boolean;
 }) {
   const groups = useMemo(
     () =>
@@ -67,6 +70,9 @@ export function CardMarketOverview({
   const listing = findLowestListing(card.activeListings, grade);
   const latest = matching.find((sale) => sale.price > 0);
   const marketPrice = priceAt(grade ?? RAW_GRADE);
+  const estimate = groups
+    .flatMap((group) => group.tiles)
+    .find((tile) => tile.grade === grade)?.estimateUsd;
   const lead = listing
     ? {
         label: "Lowest price",
@@ -85,7 +91,13 @@ export function CardMarketOverview({
             amountUsd: marketPrice,
             note: `${grade ?? RAW_GRADE}. No live listing or sale has been collected yet.`,
           }
-        : null;
+        : estimate
+          ? {
+              label: "Estimated price",
+              amountUsd: estimate,
+              note: `${grade}, worked out from the raw price. No real price has been found yet.`,
+            }
+          : null;
   const search = [buildExactPrintPopulationQuery(card), grade === RAW_GRADE ? "" : grade]
     .filter(Boolean)
     .join(" ");
@@ -146,7 +158,12 @@ export function CardMarketOverview({
               aria-label={`${service} ${hasCounts ? "population" : "grades"}`}
             >
               <p className="mx-label">
-                {service} {hasCounts || total ? "population" : "prices"}
+                {service}{" "}
+                {hasCounts || total
+                  ? "population"
+                  : tiles.some((tile) => tile.estimateUsd === null)
+                    ? "prices"
+                    : "estimates"}
                 {total ? <span className="mo-total"> {total.toLocaleString("en-US")}</span> : null}
               </p>
               {tiles.length ? (
@@ -160,6 +177,7 @@ export function CardMarketOverview({
                       aria-label={[
                         tile.grade,
                         tile.count === null ? "" : `${tile.count.toLocaleString("en-US")} graded`,
+                        tile.estimateUsd ? "estimated price" : "",
                       ]
                         .filter(Boolean)
                         .join(", ")}
@@ -173,6 +191,10 @@ export function CardMarketOverview({
                       ) : null}
                       {tile.priceUsd ? (
                         <ClientPrice amountUsd={tile.priceUsd} className="mo-tile-price" />
+                      ) : tile.estimateUsd ? (
+                        <span className="mo-tile-price">
+                          Est. <ClientPrice amountUsd={tile.estimateUsd} />
+                        </span>
                       ) : null}
                     </button>
                   ))}
@@ -187,6 +209,12 @@ export function CardMarketOverview({
           );
         })}
       </div>
+
+      {isCheckingGrades && !groups.length ? (
+        <div className="mx-block" role="status">
+          <p className="mx-note">Checking PSA prices and population…</p>
+        </div>
+      ) : null}
 
       <header className="sheet-band mo-band">
         <h2 className="sheet-band-title">Recent transactions</h2>

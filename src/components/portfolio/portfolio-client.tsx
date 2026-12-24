@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 
 import { ClientPrice, CurrencyLabel } from "@/components/client-price";
 import { PokeInvestCredit } from "@/components/pokeinvest-credit";
+import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import { isPokeInvestSource } from "@/lib/market/pokeinvest-credit";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { usePrintOnView } from "@/components/fx/use-print-on-view";
@@ -583,7 +584,7 @@ export function PortfolioClient() {
       case "pl":
         return next.sort((left, right) => right.gainLossUsd - left.gainLossUsd);
       case "name":
-        return next.sort((left, right) => left.name.localeCompare(right.name));
+        return next.sort((left, right) => formatCardDisplayName(left).localeCompare(formatCardDisplayName(right)));
       default:
         return next.sort((left, right) =>
           recentDirection === "newest"
@@ -967,7 +968,7 @@ export function PortfolioClient() {
                             stashPortfolioItemForNavigation(item, item.catalogCard)
                           }
                         >
-                          {item.name}
+                          {formatCardDisplayName(item)}
                         </Link>
                         <span
                           className="slab-tab"
@@ -977,7 +978,7 @@ export function PortfolioClient() {
                         </span>
                       </p>
                       <p className="ledger-meta">
-                        <span>{item.setName}</span>
+                        <span>{formatSetDisplayName(item)}</span>
                         {item.setCode ? <span className="mono">{item.setCode}</span> : null}
                         <span className="mono">#{item.collectorNumber}</span>
                         <span>{item.rarity}</span>
@@ -1083,7 +1084,7 @@ export function PortfolioClient() {
                       className="ledger-menu"
                       aria-haspopup="dialog"
                       aria-expanded={openActionKey === key}
-                      aria-label={`Edit ${item.name}`}
+                      aria-label={`Edit ${formatCardDisplayName(item)}`}
                     >
                       <span />
                       <span />
@@ -1115,7 +1116,7 @@ export function PortfolioClient() {
                 className="binder-drawer"
                 role="dialog"
                 aria-modal="true"
-                aria-label={`Edit ${activeItem.name}`}
+                aria-label={`Edit ${formatCardDisplayName(activeItem)}`}
                 onClick={(event) => event.stopPropagation()}
               >
                 <header className="binder-drawer-header">
@@ -1123,7 +1124,7 @@ export function PortfolioClient() {
                     <span className="binder-drawer-thumb">
                       <Image
                         src={activeItem.image}
-                        alt={activeItem.name}
+                        alt={formatCardDisplayName(activeItem)}
                         fill
                         sizes="48px"
                         unoptimized
@@ -1131,7 +1132,7 @@ export function PortfolioClient() {
                       />
                     </span>
                     <span className="min-w-0">
-                      <span className="binder-drawer-card-name">{activeItem.name}</span>
+                      <span className="binder-drawer-card-name">{formatCardDisplayName(activeItem)}</span>
                       <span className="binder-drawer-card-meta">
                         <span className="premium-badge">{activeItem.grade}</span>
                         <span className="binder-mini-chip">Qty {activeItem.quantity}</span>
@@ -1155,7 +1156,7 @@ export function PortfolioClient() {
                       <button
                         type="button"
                         onClick={() => updateQuantity(activeItem, activeItem.quantity - 1)}
-                        aria-label={`Decrease ${activeItem.name} quantity`}
+                        aria-label={`Decrease ${formatCardDisplayName(activeItem)} quantity`}
                       >
                         −
                       </button>
@@ -1163,7 +1164,7 @@ export function PortfolioClient() {
                       <button
                         type="button"
                         onClick={() => updateQuantity(activeItem, activeItem.quantity + 1)}
-                        aria-label={`Increase ${activeItem.name} quantity`}
+                        aria-label={`Increase ${formatCardDisplayName(activeItem)} quantity`}
                       >
                         +
                       </button>

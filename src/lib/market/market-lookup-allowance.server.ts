@@ -8,14 +8,14 @@ import { marketLookupUsage } from "@/db/schema";
 import type { PokeInvestAllowance } from "@/lib/market/pokeinvest-provider";
 
 /**
- * PokeInvest's daily limits without a key: 300 searches, 30 every-grade price
- * answers and 50 other calls. The site has many server instances, possibly at
+ * PokeInvest's daily limits without a key: 300 searches and tool calls together,
+ * 30 every-grade price answers and 50 other calls. The site has many server instances, possibly at
  * different addresses, so they share one count and the site as a whole stays
  * inside what one caller is allowed.
  */
 const DAILY_LIMIT: Record<PokeInvestAllowance, number> = { search: 290, answers: 29, calls: 48 };
-/** Kept back from search pages, so opening a card can still look it up late in the day. */
-const SEARCH_PAGE_RESERVE = 120;
+/** Searches each kind of background use leaves over, so opening a card can still look it up. */
+export const SEARCHES_KEPT = { fromSearchPages: 120, fromDailyFill: 40 } as const;
 const DEFAULT_PAUSE_MS = 60 * 60_000;
 
 const dayOf = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
@@ -23,17 +23,17 @@ const dayOf = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
 /** Only for a development machine without a database. */
 const localUsage = new Map<string, number>();
 
-function limitFor(kind: PokeInvestAllowance, forSearchPage: boolean) {
-  return DAILY_LIMIT[kind] - (forSearchPage && kind === "search" ? SEARCH_PAGE_RESERVE : 0);
+function limitFor(kind: PokeInvestAllowance, keepSearches: number) {
+  return DAILY_LIMIT[kind] - (kind === "search" ? keepSearches : 0);
 }
 
 /** Claims one request, or says there is none left. No answer from the database counts as none left. */
 export async function takeLookup(
   kind: PokeInvestAllowance,
-  { forSearchPage = false, nowMs = Date.now() } = {},
+  { keepSearches = 0, nowMs = Date.now() } = {},
 ): Promise<boolean> {
   const day = dayOf(nowMs);
-  const limit = limitFor(kind, forSearchPage);
+  const limit = limitFor(kind, keepSearches);
   if (!isDatabaseConfigured()) {
     const key = `${kind}:${day}`;
     const used = localUsage.get(key) ?? 0;
@@ -85,12 +85,13 @@ export async function pauseLookups(
 /** Which kinds of lookup can still be made, so a page never waits for one that cannot. */
 export async function remainingLookups(
   nowMs = Date.now(),
+  keepSearches = 0,
 ): Promise<Record<PokeInvestAllowance, boolean>> {
   const day = dayOf(nowMs);
   const open = { search: true, answers: true, calls: true };
   if (!isDatabaseConfigured()) {
     for (const kind of Object.keys(open) as PokeInvestAllowance[]) {
-      open[kind] = (localUsage.get(`${kind}:${day}`) ?? 0) < DAILY_LIMIT[kind];
+      open[kind] = (localUsage.get(`${kind}:${day}`) ?? 0) < limitFor(kind, keepSearches);
     }
     return open;
   }
@@ -103,7 +104,7 @@ export async function remainingLookups(
   for (const row of rows) {
     const kind = row.kind as PokeInvestAllowance;
     const paused = row.pausedUntil !== null && row.pausedUntil.getTime() > nowMs;
-    open[kind] = row.used < DAILY_LIMIT[kind] && !paused;
+    open[kind] = row.used < limitFor(kind, keepSearches) && !paused;
   }
   return open;
 }

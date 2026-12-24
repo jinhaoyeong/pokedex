@@ -52,7 +52,7 @@ type Print = { number: string; name: string };
 function mockSources(t: TestContext, prints: Print[], slabs = true) {
   const asked: string[] = [];
   const id = (number: string) => `pi_${number}`;
-  t.mock.method(globalThis, "fetch", async (input: string | URL) => {
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     asked.push(url.pathname);
     if (url.pathname.endsWith("/en/sets")) {
@@ -89,6 +89,29 @@ function mockSources(t: TestContext, prints: Print[], slabs = true) {
     }
     if (!slabs) {
       return Response.json({ error: "limit" }, { status: 429, headers: { "retry-after": "3600" } });
+    }
+    if (url.pathname === "/mcp") {
+      const { name, arguments: asks } = JSON.parse(String(init?.body)).params;
+      const found = prints.find((entry) => String(asks.card).includes(entry.number));
+      return Response.json({
+        result:
+          found && name === "get_card_prices"
+            ? {
+                structuredContent: {
+                  pokeinvest_id: id(found.number),
+                  name: `${found.name} #${found.number}`,
+                  set_name: "Pokemon Surging Sparks",
+                  graded: ["10", "9", "8", "7"].map((grade, index) => ({
+                    grader: "PSA",
+                    grade,
+                    median_usd: [500, 150, 90, 60][index],
+                    sales: 12,
+                  })),
+                  population: { psa_total: 1000 },
+                },
+              }
+            : { isError: true, structuredContent: { error: "No such card" } },
+      });
     }
     if (url.pathname === "/api/search") {
       return Response.json({
@@ -133,11 +156,14 @@ test("opening a card nobody looked up shows every grade at once, and only the fi
   assert.equal(shown.complete, true);
   assert.equal(shown.card.marketPriceUsd, 120);
   assert.deepEqual(
-    ["PSA 10", "PSA 9", "PSA 8"].map(
+    ["PSA 10", "PSA 9", "PSA 8", "PSA 7"].map(
       (grade) => slabRows(shown.card).find((price) => price.grade === grade)?.value,
     ),
-    [500, 150, 90],
+    [500, 150, 90, 60],
   );
+  assert.equal(asked.includes("/api/search"), false, "opening the card by name already answered");
+  const compared = shown.card.marketQuotes?.map((quote) => [quote.source, quote.priceUsd]);
+  assert.deepEqual(compared, [["TCGplayer", 120]]);
   assert.equal(shown.card.psaPopulation.totalCertified, 1000);
   assert.ok(slabRows(shown.card).every((price) => price.evidenceType !== "estimate"));
 
@@ -165,13 +191,13 @@ test("once the day's allowance is used up, the live price still comes and nothin
   assert.equal(refused.complete, true);
   assert.equal(refused.card.marketPriceUsd, 120);
   assert.ok(slabRows(refused.card).every((price) => price.evidenceType === "estimate"));
-  assert.equal(asked.filter((pathname) => pathname === "/api/search").length, 1);
+  assert.equal(asked.filter((pathname) => pathname === "/api/search" || pathname === "/mcp").length, 1);
 
   // The next card asks for its raw price only.
   asked.length = 0;
   const next = await (await withStoredMarket(pageCard("241", "Hydreigon ex"))).lookUp!();
   assert.equal(next.card.marketPriceUsd, 120);
-  assert.equal(asked.some((pathname) => pathname.startsWith("/api/")), false);
+  assert.equal(asked.some((pathname) => pathname.startsWith("/api/") || pathname === "/mcp"), false);
   // A refusal is not an answer: the card is asked about again when there is allowance.
   assert.equal(readSnapshots(["sv8-241"]).get("sv8-241")?.psaCheckedAt, null);
 

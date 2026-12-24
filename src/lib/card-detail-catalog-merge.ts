@@ -76,6 +76,7 @@ const MARKET_FIELDS = [
   "priceConsensus",
   "nmMarketUsd",
   "sources",
+  "marketQuotes",
 ] as const satisfies ReadonlyArray<keyof TcgCard>;
 
 /** 0: nothing. 1: a raw price only. 2 and up: slab prices or a population count. */

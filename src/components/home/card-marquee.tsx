@@ -20,6 +20,7 @@ import {
   smoothScrollBy,
   wheelDeltaPixels,
 } from "@/lib/smooth-page-scroll";
+import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
 import type { TcgCard } from "@/types/pokemon";
 
@@ -187,7 +188,7 @@ const MarqueeCard = memo(function MarqueeCard({ card, index, onSelect }: Marquee
       className="marquee-card"
       data-marquee-index={index}
       tabIndex={-1}
-      aria-label={card.name}
+      aria-label={formatCardDisplayName(card)}
       onClick={() => onSelect(card)}
     >
       <div className="marquee-card-cyl">
@@ -206,10 +207,10 @@ const MarqueeCard = memo(function MarqueeCard({ card, index, onSelect }: Marquee
           >
             <span className="marquee-card-sheen" aria-hidden="true" />
             <span className="marquee-card-caption" aria-hidden="true">
-              <span className="marquee-card-name">{card.name}</span>
+              <span className="marquee-card-name">{formatCardDisplayName(card)}</span>
               {(card.setName || card.collectorNumber) && (
                 <span className="marquee-card-meta">
-                  {[card.setName, card.collectorNumber].filter(Boolean).join(" · ")}
+                  {[formatSetDisplayName(card), card.collectorNumber].filter(Boolean).join(" · ")}
                 </span>
               )}
             </span>

@@ -14,6 +14,7 @@ import { ListCardImage } from "@/components/card/list-card-image";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { useLazyCardPrice } from "@/hooks/use-lazy-card-price";
 import { clamp01, useScrollDrivenTransform } from "@/hooks/use-scroll-progress";
+import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
 import { APP_SCROLL_ROOT_ID } from "@/lib/app-scroll";
 import type { TcgCard } from "@/types/pokemon";
@@ -117,7 +118,7 @@ function useTuckingSearchBar<T extends HTMLElement>() {
 }
 
 function cardSetLine(card: TcgCard) {
-  return card.setEnglishName ?? card.setName;
+  return formatSetDisplayName(card);
 }
 
 function cardNumberLine(card: TcgCard) {
@@ -282,7 +283,7 @@ function SlabDeck({
                 draggable={false}
                 className="slab-card"
                 data-depth={depth}
-                aria-label={card.name}
+                aria-label={formatCardDisplayName(card)}
                 aria-hidden={depth !== 0}
                 tabIndex={depth === 0 ? undefined : -1}
               >
@@ -291,7 +292,7 @@ function SlabDeck({
                 <HoloTilt className="slab-card-inner list-card-art-frame" max={6} allowTouch={false}>
                   <ListCardImage
                     src={card.image}
-                    alt={card.name}
+                    alt={formatCardDisplayName(card)}
                     priority={index < 4}
                     setCode={card.setCode}
                     number={card.collectorNumber}
@@ -310,7 +311,7 @@ function SlabDeck({
                 type="button"
                 className="slab-dot"
                 aria-current={index === active}
-                aria-label={`Show ${card.name}`}
+                aria-label={`Show ${formatCardDisplayName(card)}`}
                 onClick={() => setActive(index)}
               />
             ))}
@@ -319,7 +320,7 @@ function SlabDeck({
 
         <div className="slab-plate" key={front.slug} data-stamp="">
           <span className="slab-ident">
-            <span className="slab-name">{front.name}</span>
+            <span className="slab-name">{formatCardDisplayName(front)}</span>
             <span className="slab-origin">
               <span>{setLine}</span>
               <span>{cardNumberLine(front)}</span>

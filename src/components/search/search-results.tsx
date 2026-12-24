@@ -9,7 +9,7 @@ import { ClientPrice } from "@/components/client-price";
 import { ListCardImage } from "@/components/card/list-card-image";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { usePrintOnView } from "@/components/fx/use-print-on-view";
-import { formatCardDisplayName, formatCardLanguageTag } from "@/lib/card-display-name";
+import { formatCardDisplayName, formatCardLanguageTag, formatSetDisplayName } from "@/lib/card-display-name";
 import {
   SEARCH_RESULT_EAGER_IMAGE_COUNT,
   SEARCH_RESULT_GRID_CLASS,
@@ -46,7 +46,7 @@ function SearchSetNameLink({
     <Link
       href={href}
       prefetch
-      title={`Open cards in ${card.setName}`}
+      title={`Open cards in ${formatSetDisplayName(card)}`}
       className="search-set-link pointer-events-auto relative z-20 min-w-0 truncate"
       onClick={(event) => {
         event.preventDefault();
@@ -142,7 +142,7 @@ function SearchResultTile({
       <div className="search-result-copy pointer-events-none relative z-10 mt-3 flex min-h-0 min-w-0 flex-col">
         <p className="search-result-title line-clamp-2">{title}</p>
         <p className="search-result-set min-w-0">
-          <SearchSetNameLink card={result.card}>{result.card.setName}</SearchSetNameLink>
+          <SearchSetNameLink card={result.card}>{formatSetDisplayName(result.card)}</SearchSetNameLink>
           <span className="search-result-number">#{result.card.collectorNumber}</span>
         </p>
         <div className="search-result-attributes">

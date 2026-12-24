@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { ClientPrice } from "@/components/client-price";
 import { usePrintOnView } from "@/components/fx/use-print-on-view";
 import { BinderIcon } from "@/components/portfolio/binder-icons";
+import { formatCardDisplayName } from "@/lib/card-display-name";
 import {
   type BinderAnalyticsItem,
   type BinderPulseInsight,
@@ -238,7 +239,7 @@ function HighlightCell({
           {item.image ? (
             <Image
               src={item.image}
-              alt={item.name}
+              alt={formatCardDisplayName(item)}
               fill
               sizes="56px"
               unoptimized
@@ -247,8 +248,8 @@ function HighlightCell({
           ) : null}
         </span>
         <span className="min-w-0">
-          <strong className="bx-highlight-name" title={item.name}>
-            {item.name}
+          <strong className="bx-highlight-name" title={formatCardDisplayName(item)}>
+            {formatCardDisplayName(item)}
           </strong>
           <span className="bx-highlight-grade mono">
             {item.grade === "Ungraded" ? "Raw" : item.grade}
