@@ -97,6 +97,8 @@ import {
 } from "@/lib/search-landing-fallback";
 import { withEnglishName } from "@/lib/english-card-name.server";
 import { getStaticTrendingSearchResponse } from "@/lib/static-trending";
+import { browseCatalogSet } from "@/lib/catalog-set-browse.server";
+import { hasRealPrice } from "@/lib/market/stored-price";
 import {
   getSnapshotTrendingResponse,
   overlaySnapshotPrices,
@@ -2354,7 +2356,7 @@ const SET_SORT_GUIDE_BUDGET_MS = 3_000;
 const SET_SORT_GUIDE_CARD_TIMEOUT_MS = 800;
 const SET_SORT_GUIDE_RARITY_PATTERN =
   /special illustration|illustration rare|hyper rare|secret rare|art rare|ultra rare|double rare|triple rare|mega attack/i;
-const SEARCH_CACHE_KEY_VERSION = "v72";
+const SEARCH_CACHE_KEY_VERSION = "v73";
 
 const setPriceSortCache = new Map<
   string,
@@ -3111,6 +3113,12 @@ async function enrichResultsForSetPriceSort(
 ): Promise<SearchResult[]> {
   if (!results.length) {
     return results;
+  }
+
+  // The page shows stored prices, so the whole set is sorted on them, not only the page that comes out.
+  const stored = await overlaySnapshotPrices(results);
+  if (stored.filter((result) => hasRealPrice(result.card)).length >= stored.length / 2) {
+    return prepareSetBrowsePriceSortResults(stored);
   }
 
   const cards = await appendSecretRaresFromSetGuide(results.map((result) => result.card)).catch(
@@ -4023,7 +4031,7 @@ function prioritizeTrainerGalleryCollectorResults(results: SearchResult[]) {
   });
 }
 
-function normalizeCard(card: PokemonTcgCardApiResponse["data"][number]): TcgCard {
+export function normalizeCard(card: PokemonTcgCardApiResponse["data"][number]): TcgCard {
   const marketPriceUsd = getUsdMarketPrice(card);
   const fetchedAt =
     card.tcgplayer?.updatedAt ?? card.cardmarket?.updatedAt ?? new Date().toISOString();
@@ -6579,7 +6587,7 @@ async function fetchTcgdexEnglishCompanion(
   }
 }
 
-async function normalizeTcgdexCards(
+export async function normalizeTcgdexCards(
   cards: TcgdexCardResponse[],
   language: CardLanguageCode,
 ): Promise<TcgCard[]> {
@@ -9000,6 +9008,13 @@ export async function searchLiveCards(
 ): Promise<LiveSearchResponse> {
   if (!query.trim() && !setFilter?.trim() && sort === "relevance") {
     const stored = await getSnapshotTrendingResponse(language, page);
+    if (stored) {
+      return stored;
+    }
+  }
+
+  if (setFilter?.trim()) {
+    const stored = await browseCatalogSet({ query, setFilter, page, language, sort });
     if (stored) {
       return stored;
     }

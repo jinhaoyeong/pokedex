@@ -781,6 +781,22 @@ export function classifyLocalizedPriceChartingSetSlug(
 
 /** English names of Japanese releases that have no market profile above. */
 const OTHER_SET_ENGLISH_NAMES: Record<string, string> = {
+  M6A: "30th Celebration",
+  BW1A: "Black Collection",
+  BW1B: "White Collection",
+  BW3A: "Psycho Drive",
+  BW3B: "Hail Blizzard",
+  BW5A: "Dragon Blast",
+  BW5B: "Dragon Blade",
+  BW6A: "Freeze Bolt",
+  BW6B: "Cold Flare",
+  BW8B: "Thunder Knuckle",
+  XY5B: "Tidal Storm",
+  XY11B: "Cruel Traitor",
+  DS: "Dragon Selection",
+  EBB: "EX Battle Boost",
+  MF: "30th Celebration Premium Deck Set Espeon & Umbreon",
+  "M-P": "Japanese MEGA Promo",
   ADV1: "ADV Expansion Pack",
   ADV2: "Miracle of the Desert",
   ADV3: "Rulers of the Heavens",

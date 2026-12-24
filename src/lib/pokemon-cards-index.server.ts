@@ -26,7 +26,7 @@ function physicalCatalogCard(card: TcgCard | null | undefined): TcgCard | null {
   return card;
 }
 
-function physicalCatalogCards(cards: TcgCard[]) {
+export function physicalCatalogCards(cards: TcgCard[]) {
   return cards.filter((card): card is TcgCard => Boolean(physicalCatalogCard(card)));
 }
 
@@ -118,7 +118,7 @@ function storedCatalogCardFromJson(value: unknown, slug: string): TcgCard | null
   );
 }
 
-function rowToCard(row: CardIndexRow): TcgCard {
+export function rowToCard(row: CardIndexRow): TcgCard {
   const stored = storedCatalogCardFromJson(row.cardJson, row.slug);
   if (stored) {
     return stored;

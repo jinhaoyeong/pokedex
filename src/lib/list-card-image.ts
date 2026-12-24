@@ -17,6 +17,10 @@ export function listCardImageSrc(src: string): string {
     return trimmed.replace(/\/(?:large|medium)(?:\?.*)?$/i, "/small");
   }
 
+  if (/tcgplayer-cdn\.tcgplayer\.com/i.test(trimmed)) {
+    return trimmed.replace(/_in_1000x1000\.jpg$/i, "_400w.jpg");
+  }
+
   if (/tcgdex\.net/i.test(trimmed)) {
     const fromHigh = trimmed.replace(/\/high(\.(?:png|webp|jpe?g))(?:\?.*)?$/i, "/low$1");
     if (fromHigh !== trimmed) {

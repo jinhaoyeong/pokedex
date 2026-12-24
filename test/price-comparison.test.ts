@@ -4,6 +4,8 @@ import test from "node:test";
 import { marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
 import { buildPriceComparison, comparableGrades, marketplaceQuotes } from "../src/lib/market/price-comparison";
 import {
+  cardsOfTcgplayerGroup,
+  groupSetCode,
   indexPrints,
   matchTcgplayerGroup,
   readTcgplayerPrices,
@@ -124,6 +126,63 @@ test("a TCGplayer product becomes a card's price only when number and name both 
     () => null,
   );
   assert.deepEqual(match, { setId: "sv8", products: { 11: "sv8-1", 12: "sv8-2", 13: "sv8-3" } });
+});
+
+test("lettered Mews, shortened Energy names and LEGEND halves find their card", () => {
+  const print = (collectorNumber: string, name: string) => ({
+    slug: `new-${collectorNumber}`, language: "en" as const, setId: "new", collectorNumber, name,
+  });
+  const product = (productId: number, name: string, number: string): TcgplayerProduct => ({
+    productId, name, extendedData: [{ name: "Number", value: number }, { name: "Rarity", value: "Rare" }],
+  });
+  const match = matchTcgplayerGroup(
+    { name: "New Set" },
+    [
+      product(1, "Mew - R/RGB", "R/RGB"),
+      product(2, "Bubbly W Energy", "132/103"),
+      product(3, "Darkrai & Cresselia Legend (Top)", "99/102"),
+      product(4, "Darkrai & Cresselia Legend (Bottom)", "100/102"),
+      product(5, "Pikachu", "58/102"),
+      product(6, "Pikachu (Top 8)", "58/102"),
+    ],
+    indexPrints([
+      print("R", "Mew"),
+      print("132", "Bubbly Water Energy"),
+      print("99", "Darkrai & Cresselia LEGEND"),
+      print("100", "Darkrai & Cresselia LEGEND"),
+      print("58", "Pikachu"),
+    ]),
+    () => null,
+  );
+  assert.deepEqual(match?.products, { 1: "new-R", 2: "new-132", 3: "new-99", 4: "new-100", 5: "new-58" });
+});
+
+test("a set no catalog lists is read from its own TCGplayer group", () => {
+  const listed = (productId: number, name: string, number: string | null, facts: Record<string, string> = {}) => ({
+    productId,
+    name,
+    imageUrl: `https://tcgplayer-cdn.tcgplayer.com/product/${productId}_200w.jpg`,
+    extendedData: Object.entries({ ...(number ? { Number: number, Rarity: "Rare" } : {}), ...facts }).map(
+      ([key, value]) => ({ name: key, value }),
+    ),
+  });
+  const cards = cardsOfTcgplayerGroup([
+    listed(1, "Eevee Heroes Booster Box", null),
+    listed(2, "Umbreon VMAX - 095/069", "095/069", { HP: "310" }),
+    listed(3, "Eevee", "058/069", { HP: "50" }),
+    listed(4, "Eevee (Mirror Holo)", "058/069", { HP: "50" }),
+    listed(5, "Moon & Sun Badge", "064/069", { CardType: "Item" }),
+    listed(6, "Aroma Lady", "087/069"),
+    listed(7, "Aroma Lady (Full Art)", "087/069"),
+  ]);
+  assert.deepEqual(
+    cards.map((card) => [card.number, card.name, card.supertype]),
+    [["095", "Umbreon VMAX", "Pokemon"], ["058", "Eevee", "Pokemon"], ["064", "Moon & Sun Badge", "Trainer"]],
+    "boxes, other foils and numbers sold as two cards are left out",
+  );
+  assert.equal(cards[0].picture, "https://tcgplayer-cdn.tcgplayer.com/product/2_in_1000x1000.jpg");
+  assert.equal(groupSetCode("S6a: Eevee Heroes"), "s6a");
+  assert.equal(groupSetCode("World Champions Pack"), null);
 });
 
 test("only market prices of known finishes are read", () => {

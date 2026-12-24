@@ -344,12 +344,19 @@ function scoreCardForQuery(
   return score;
 }
 
-function catalogValuesFromCard(card: TcgCard) {
+/** Some sources write a set in capitals. The card's own id has it as the catalog does. */
+function catalogSetId(card: TcgCard) {
+  const setId = card.setId ?? card.setCode ?? "";
+  const fromCard = card.id.replace(/-[^-]*$/, "");
+  return fromCard.toLowerCase() === setId.toLowerCase() ? fromCard : setId;
+}
+
+export function catalogValuesFromCard(card: TcgCard) {
   return {
     slug: card.slug,
     cardId: card.id,
     languageCode: card.language,
-    setId: card.setId ?? card.setCode ?? "",
+    setId: catalogSetId(card),
     setCode: card.setCode ?? card.setId ?? "",
     collectorNumber: card.collectorNumber ?? "",
     printedTotal: card.setPrintedTotal ?? card.setTotal ?? null,

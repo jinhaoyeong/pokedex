@@ -17,6 +17,8 @@ const TCGDEX_SET_IDS: Record<string, string> = {
   mcd19: "2019sm",
   mcd21: "2021swsh",
   mcd22: "2022swsh",
+  // Its Classic Collection (`me55c`) is left out: TCGdex numbers those 30 cards differently.
+  me55: "30th",
   pgo: "swsh10.5",
   rsv10pt5: "sv10.5w",
   tk1a: "tk-ex-latia",
@@ -47,6 +49,13 @@ export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>)
 
 const CATALOG_SET_IDS = new Map(Object.entries(TCGDEX_SET_IDS).map(([id, tcgdexId]) => [tcgdexId, id]));
 
+/** The ids an English set may be stored under when a link names it the way TCGdex does (`me06` for `me6`). */
+export function catalogSetIdCandidates(setId: string): string[] {
+  const unpadded = setId.replace(/^([a-z]+)0(?=\d)/, "$1");
+  const ids = [CATALOG_SET_IDS.get(setId), unpadded.replace(".5", "pt5"), unpadded.replace(".5", "5"), setId];
+  return [...new Set(ids.filter((id): id is string => Boolean(id)))];
+}
+
 /**
  * Lists that came from TCGdex link an English card as `sv08.5-001`. The catalog
  * calls it `sv8pt5-1`. These are the slugs it may be stored under, its own first.
@@ -58,13 +67,7 @@ export function catalogSlugCandidates(slug: string): string[] {
   }
   const setId = slug.slice(0, at);
   const number = slug.slice(at + 1);
-  const unpadded = setId.replace(/^([a-z]+)0(?=\d)/, "$1");
-  const sets = [
-    setId,
-    CATALOG_SET_IDS.get(setId),
-    unpadded.replace(".5", "pt5"),
-    unpadded.replace(".5", "5"),
-  ];
+  const sets = [...new Set([setId, ...catalogSetIdCandidates(setId)])];
   const numbers = [number, number.replace(/^([A-Za-z]*)0+(?=\d)/, "$1")];
-  return [...new Set(sets.flatMap((set) => (set ? numbers.map((value) => `${set}-${value}`) : [])))];
+  return [...new Set(sets.flatMap((set) => numbers.map((value) => `${set}-${value}`)))];
 }

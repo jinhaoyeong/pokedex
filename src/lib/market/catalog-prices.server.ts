@@ -31,7 +31,11 @@ export async function loadCatalogPrices(
   const bySlug = new Map((rows ?? []).map((row) => [row.slug, row]));
   return new Map(
     slugs.flatMap((slug): Array<[string, CatalogPrice]> => {
-      const row = candidates.get(slug)?.map((candidate) => bySlug.get(candidate)).find(Boolean);
+      // A card once filed under two ids keeps an old row that no longer changes.
+      const row = candidates
+        .get(slug)
+        ?.flatMap((candidate) => bySlug.get(candidate) ?? [])
+        .sort((left, right) => right.asOf.getTime() - left.asOf.getTime())[0];
       return row
         ? [[slug, { productId: row.productId, prices: row.prices, asOf: row.asOf.toISOString() }]]
         : [];

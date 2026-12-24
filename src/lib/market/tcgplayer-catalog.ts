@@ -12,6 +12,7 @@ import type { CardFinishId, CardLanguageCode } from "@/types/pokemon";
 export type TcgplayerProduct = {
   productId: number;
   name: string;
+  imageUrl?: string;
   extendedData?: Array<{ name: string; value: string }>;
 };
 
@@ -41,11 +42,19 @@ const PLAIN_NOTE =
   /^(?:[a-z]{0,3}\d+[a-z]?|[a-z!?]|(?:(?:alpha|omega) - )?(?:\d+ )?(?:(?:texture|shiny|alternate) )?full art|(?:\d+ )?secret(?: rare)?|alternate art(?: secret)?|alt art|shiny|prime|special|gold|rainbow|alpha|omega|supporter|team plasma|(?:\d+ )?delta(?: species)?|legend|top|bottom|\w+ forme|professor .+|turo|sada|juniper|sycamore)$/i;
 /** A version worth a different price: another foil, a stamp, or one handed out at an event. */
 const SPECIAL_NOTE =
-  /cosmos?|cracked|pattern|mirror|stamp|reverse|holo|staff|place|final|champion|winner|\btop\b|worlds|league|jumbo|error|metal|celebration/i;
+  /cosmos?|cracked|pattern|mirror|stamp|reverse|holo|staff|place|final|champion|winner|\btop\s|worlds|league|jumbo|error|metal|celebration/i;
+
+/** Newer Energy cards are listed by the letter of their type, as in "Nitro R Energy". */
+const ENERGY_LETTERS: Record<string, string> = {
+  G: "Grass", R: "Fire", W: "Water", L: "Lightning", P: "Psychic", F: "Fighting", D: "Darkness", M: "Metal",
+};
 
 /** Decks, reprints and shops' own stamps reuse the numbers of the set they came from. */
 const COPYING_GROUP =
   /world championship|prize pack|trick or trade|shadowless|no rarity|battle academy|deck exclusives|blister|miscellaneous|jumbo|league & championship|player placement|professor program|mega evolution energies|exclusives|countdown|holiday/i;
+
+/** Promo groups say on every card where it was handed out, as in "(McDonald's)". */
+const PROMO_GROUP = /promotional cards$/i;
 
 /** Fewer agreeing cards than this can be a coincidence. */
 const MIN_AGREED = 3;
@@ -77,7 +86,8 @@ function readProduct(product: TcgplayerProduct): ReadProduct | null {
   const notes = [...product.name.matchAll(/[([]([^)\]]+)[)\]]/g)].map((match) => match[1].trim());
   const title = product.name
     .replace(/\s*[([][^)\]]*[)\]]/g, "")
-    .replace(/\s+-\s+[A-Za-z]*\d+[A-Za-z]?(?:\s*\/\s*[A-Za-z-]*\d*)?\s*$/, "")
+    .replace(/\s+-\s+(?:[A-Za-z]*\d+[A-Za-z]?(?:\s*\/\s*[A-Za-z-]*\d*)?|[A-Z]\/[A-Z]+)\s*$/, "")
+    .replace(/\b([GRWLPFDM])(?= Energy$)/, (letter) => ENERGY_LETTERS[letter])
     .replace(/\s+Star$/, "")
     .trim();
   return {
@@ -183,7 +193,8 @@ export function matchTcgplayerGroup(
     return null;
   }
   const cards = products.flatMap((product) => readProduct(product) ?? []);
-  const plain = cards.filter((card) => card.isPlain);
+  const isPromoGroup = PROMO_GROUP.test(group.name);
+  const plain = cards.filter((card) => card.isPlain || (isPromoGroup && !card.isSpecial));
   if (plain.every((card) => !card.number)) {
     return matchBySpecies(plain, prints, speciesOf);
   }
@@ -240,6 +251,61 @@ export function matchTcgplayerGroup(
     }
   }
   return Object.keys(matched).length ? { setId, products: matched } : null;
+}
+
+/** The set code in front of a Japanese group's name: "S6a: Eevee Heroes" is set `s6a`. */
+export function groupSetCode(name: string) {
+  return name.match(/^([A-Za-z0-9.+-]+)\s*:/)?.[1].toLowerCase() ?? null;
+}
+
+/** The set's name without its code or punctuation, to compare with our own name for it. */
+export function plainSetName(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/^[a-z0-9.+-]+\s*:/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** A picture large enough for the card page. Lists ask for a smaller one, see `listCardImageSrc`. */
+export function tcgplayerPicture(product: TcgplayerProduct) {
+  return product.imageUrl?.replace(/_200w\.jpg$/, "_in_1000x1000.jpg") ?? "";
+}
+
+export type ListedCard = {
+  productId: number;
+  /** As printed, before the slash: `048`. */
+  number: string;
+  name: string;
+  rarity: string;
+  supertype: string;
+  picture: string;
+};
+
+/** The ordinary cards of a group, for a set no card catalog lists. Numbers sold as several cards are left out. */
+export function cardsOfTcgplayerGroup(products: TcgplayerProduct[]): ListedCard[] {
+  const byNumber = new Map<string, ListedCard[]>();
+  for (const product of products) {
+    const card = readProduct(product);
+    const facts = new Map(product.extendedData?.map(({ name, value }) => [name, value]));
+    const number = facts.get("Number")?.split("/")[0].trim();
+    if (!card?.isPlain || card.isSpecial || !number) {
+      continue;
+    }
+    const isEnergy = /energy/i.test(facts.get("CardType") ?? "") || / Energy$/.test(card.title);
+    byNumber.set(number, [
+      ...(byNumber.get(number) ?? []),
+      {
+        productId: card.productId,
+        number,
+        name: card.title,
+        rarity: facts.get("Rarity") ?? "",
+        supertype: facts.has("HP") ? "Pokemon" : isEnergy ? "Energy" : "Trainer",
+        picture: tcgplayerPicture(product),
+      },
+    ]);
+  }
+  return [...byNumber.values()].flatMap((cards) => (cards.length === 1 ? cards : []));
 }
 
 export type FinishPrices = Partial<Record<CardFinishId, number>>;

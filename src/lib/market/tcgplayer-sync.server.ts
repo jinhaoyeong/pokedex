@@ -3,14 +3,20 @@ import "server-only";
 import { and, eq, notLike, sql } from "drizzle-orm";
 
 import { getDb } from "@/db/client";
-import { cardsCatalog, catalogPrices, tcgplayerGroups } from "@/db/schema";
+import { cardsCatalog, catalogPrices, pokemonSetsDict, tcgplayerGroups } from "@/db/schema";
+import { resolveLocalizedSetEnglishName } from "@/lib/localized-set-market";
 import { withCatalogHistory } from "@/lib/market/catalog-market";
 import { canonicalSnapshotSlug } from "@/lib/market/market-snapshot";
 import {
+  cardsOfTcgplayerGroup,
+  groupSetCode,
   indexPrints,
   matchTcgplayerGroup,
+  plainSetName,
   readTcgplayerPrices,
+  tcgplayerPicture,
   type CatalogPrint,
+  type GroupMatch,
   type TcgplayerPrice,
   type TcgplayerProduct,
 } from "@/lib/market/tcgplayer-catalog";
@@ -42,6 +48,8 @@ const PRODUCTS_MAX_AGE_MS = 30 * DAY_MS;
 const NEW_SET_MS = 120 * DAY_MS;
 const NEW_SET_PRODUCTS_MAX_AGE_MS = 3 * DAY_MS;
 const WRITE_BATCH = 500;
+/** A group with fewer of a set's cards than this is a starter deck that shares its code. */
+const MIN_WHOLE_SHARE = 0.8;
 
 type Group = { groupId: number; name: string; publishedOn?: string };
 type StoredGroup = typeof tcgplayerGroups.$inferSelect;
@@ -112,6 +120,89 @@ async function loadPrints(language: Language) {
       };
     }),
   );
+}
+
+type ThinSet = { setId: string; total: number; code: string; releaseDate: string };
+
+/** Japanese sets of which we hold less than half, by code and by name. No card catalog lists their cards. */
+async function loadThinSets(prints: NonNullable<Awaited<ReturnType<typeof loadPrints>>>) {
+  const sets = await getDb()
+    .select({
+      setId: pokemonSetsDict.setId,
+      total: pokemonSetsDict.total,
+      code: pokemonSetsDict.code,
+      releaseDate: pokemonSetsDict.releaseDate,
+    })
+    .from(pokemonSetsDict)
+    .where(eq(pokemonSetsDict.languageCode, "ja"));
+  return new Map(
+    sets.flatMap(({ total, ...set }): Array<[string, ThinSet]> => {
+      if (!total || (prints.sets.get(set.setId)?.length ?? 0) >= total / 2) {
+        return [];
+      }
+      return [set.setId, resolveLocalizedSetEnglishName(set.setId)].flatMap((name): Array<[string, ThinSet]> =>
+        name ? [[plainSetName(name), { ...set, total }]] : [],
+      );
+    }),
+  );
+}
+
+/** Takes a set's cards from the group itself: number, name and picture all belong to the one product. */
+async function addSetFromGroup(set: ThinSet, products: TcgplayerProduct[]): Promise<GroupMatch | null> {
+  const cards = cardsOfTcgplayerGroup(products);
+  if (cards.length < set.total * MIN_WHOLE_SHARE) {
+    return null;
+  }
+  const db = getDb();
+  await db
+    .insert(cardsCatalog)
+    .values(
+      cards.map((card) => ({
+        slug: canonicalSnapshotSlug("ja", `${set.setId}-${card.number}`),
+        cardId: `${set.setId}-${card.number}`,
+        languageCode: "ja",
+        setId: set.setId,
+        setCode: set.code,
+        collectorNumber: card.number,
+        printedTotal: set.total,
+        name: card.name,
+        englishName: card.name,
+        rarity: card.rarity,
+        supertype: card.supertype,
+        imageUrl: card.picture,
+        releaseYear: Number.parseInt(set.releaseDate, 10) || null,
+        searchText: `${card.name} ${set.setId} ${card.number}`.toLowerCase(),
+      })),
+    )
+    .onConflictDoNothing();
+  await db
+    .update(pokemonSetsDict)
+    .set({ total: cards.length })
+    .where(and(eq(pokemonSetsDict.setId, set.setId), eq(pokemonSetsDict.languageCode, "ja")));
+  return {
+    setId: set.setId,
+    products: Object.fromEntries(
+      cards.map((card) => [card.productId, canonicalSnapshotSlug("ja", `${set.setId}-${card.number}`)]),
+    ),
+  };
+}
+
+/** Most Japanese sets come without pictures, and the product matched to a card has one. */
+async function fillPictures(match: GroupMatch, products: TcgplayerProduct[]) {
+  const pictures = Object.fromEntries(
+    products.flatMap((product) => {
+      const slug = match.products[product.productId];
+      const picture = tcgplayerPicture(product);
+      return slug && picture ? [[slug.replace(/^ja--/, ""), picture]] : [];
+    }),
+  );
+  await getDb().execute(sql`
+    update cards_catalog as card
+    set image_url = found.url
+    from jsonb_each_text(${JSON.stringify(pictures)}::jsonb) as found(card_id, url)
+    where card.card_id = found.card_id
+      and card.language_code = 'ja'
+      and coalesce(card.image_url, '') in ('', '/icon.svg')`);
 }
 
 async function savePrices(
@@ -220,6 +311,7 @@ export async function syncTcgplayerPrices({
       // Prices of known sets first. Working out new sets can wait for the next run.
       .sort((left, right) => Number(left.needsProducts) - Number(right.needsProducts));
     let prints: Awaited<ReturnType<typeof loadPrints>> | undefined;
+    let thinSets = new Map<string, ThinSet>();
 
     for (const { group, needsProducts } of groups) {
       if (Date.now() - startedAt > forMs) {
@@ -233,12 +325,26 @@ export async function syncTcgplayerPrices({
         if (needsProducts) {
           if (prints === undefined) {
             prints = await loadPrints(language);
+            if (prints && language === "ja") {
+              thinSets = await loadThinSets(prints);
+            }
           }
           if (prints) {
             const products = await readResults<TcgplayerProduct>(
               `tcgplayer/${categoryId}/${group.groupId}/products`,
             );
-            match = matchTcgplayerGroup(group, products, prints, speciesOf);
+            const thinSet =
+              thinSets.get(plainSetName(groupSetCode(group.name) ?? "")) ??
+              thinSets.get(plainSetName(group.name));
+            match =
+              (thinSet && (await addSetFromGroup(thinSet, products))) ??
+              matchTcgplayerGroup(group, products, prints, speciesOf);
+            if (thinSet && match) {
+              thinSets = new Map([...thinSets].filter(([, set]) => set.setId !== thinSet.setId));
+            }
+            if (match && language === "ja") {
+              await fillPictures(match, products);
+            }
             productsAt = new Date(nowMs);
           }
         }

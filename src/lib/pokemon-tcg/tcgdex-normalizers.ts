@@ -140,7 +140,7 @@ export function tcgdexApiLanguageFallbacks(language: CardLanguageCode): CardLang
 
 /** TCGdex writes `me02-098` from Sword & Shield 9 onwards, but `swsh7-98` before it. */
 function tcgdexCardNumber(tcgdexSetId: string, cardPart: string) {
-  return /^(?:sv|me|swsh(?:9|1\d))/.test(tcgdexSetId) && /^\d{1,2}$/.test(cardPart)
+  return /^(?:sv|me|30th|swsh(?:9|1\d))/.test(tcgdexSetId) && /^\d{1,2}$/.test(cardPart)
     ? cardPart.padStart(3, "0")
     : cardPart;
 }

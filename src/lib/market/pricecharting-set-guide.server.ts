@@ -6,6 +6,7 @@ import {
   getPriceChartingSetSlugVariants,
   isSuspiciouslyLowCatalogPrice,
 } from "@/lib/localized-set-market";
+import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import { isTcgdexStyleJapaneseCardId } from "@/lib/price/japanese-list-price";
 import { inferEnglishNameFromTcgdexLocalizedName } from "@/lib/tcgdex-japanese-name";
 import {
@@ -262,6 +263,10 @@ async function fetchOneGuidePage(
   slug: string,
   cursor: number,
 ): Promise<PriceChartingSetGuideEntry[]> {
+  // The site refuses automated requests, so asking only costs time.
+  if (firstPartyMarketOnly()) {
+    return [];
+  }
   const url =
     cursor <= 0
       ? `https://www.pricecharting.com/console/${slug}?sort=model-number`
