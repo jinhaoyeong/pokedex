@@ -164,6 +164,8 @@ test("opening a card nobody looked up shows every grade at once, and only the fi
   assert.equal(asked.includes("/api/search"), false, "opening the card by name already answered");
   const compared = shown.card.marketQuotes?.map((quote) => [quote.source, quote.priceUsd]);
   assert.deepEqual(compared, [["TCGplayer", 120]]);
+  const again = await withStoredMarket(shown.card);
+  assert.equal(again.card.marketQuotes?.length, 1, "quotes from an earlier view are replaced, not added to");
   assert.equal(shown.card.psaPopulation.totalCertified, 1000);
   assert.ok(slabRows(shown.card).every((price) => price.evidenceType !== "estimate"));
 

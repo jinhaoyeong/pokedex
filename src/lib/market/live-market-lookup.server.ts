@@ -403,12 +403,15 @@ async function canLookUp(card: TcgCard, due: Due, nowMs: number) {
 export async function isCardLookupDue(
   card: TcgCard,
   stored: StoredSnapshot | undefined,
-  nowMs = Date.now(),
+  /** The page already has a raw price, so only slab data is worth waiting for. */
+  { hasPrice = false, nowMs = Date.now() } = {},
 ): Promise<boolean> {
   if (!(await canMatch(card.language))) {
     return false;
   }
-  return canLookUp(stored?.card ?? card, missingParts(stored, nowMs), nowMs);
+  const missing = missingParts(stored, nowMs);
+  const due = hasPrice ? { ...missing, price: false } : missing;
+  return canLookUp(stored?.card ?? card, due, nowMs);
 }
 
 /** Prices that are only old are shown as they are, and brought up to date for the next visit. */

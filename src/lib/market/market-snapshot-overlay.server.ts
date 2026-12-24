@@ -212,7 +212,8 @@ export async function applyMarketSnapshotToCard(
   daily?: CatalogPrice,
 ): Promise<TcgCard> {
   const snapshot = (loaded ?? (await loadSnapshots([card.slug])))?.get(card.slug);
-  const priced = withRawMarket(card, snapshot?.market, daily);
+  // A saved catalog row can carry the quotes of an earlier view.
+  const priced = withRawMarket({ ...card, marketQuotes: undefined }, snapshot?.market, daily);
   if (!snapshot) {
     return priced;
   }

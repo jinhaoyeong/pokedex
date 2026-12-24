@@ -144,6 +144,20 @@ test("unknown date, non-English, and first-edition/shadowless widen the range", 
     language: "ja",
     trustedRawPricesUsd: [40],
   });
+  const provenBy = (source: string) =>
+    estimatePsaGrades({
+      identity: identity({
+        language: "ja",
+        identityStatus: "confirmed",
+        printedCollectorNumber: "025",
+        identitySources: [source],
+      }),
+      rarity: "Rare Holo",
+      language: "ja",
+      trustedRawPricesUsd: [40],
+    }).outcome;
+  assert.notEqual(provenBy("tcgplayer-product"), "blocked");
+  assert.equal(provenBy("tcgdex"), "blocked");
   const firstEd = estimatePsaGrades({
     identity: identity({ finish: "firstEditionHolofoil", setName: "Base Set" }),
     releaseDate: "1999-01-01",

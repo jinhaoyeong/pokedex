@@ -36,6 +36,7 @@ export async function GET(
   const isLive = new URL(request.url).searchParams.get("live") === "1";
   const withMarket = async (found: TcgCard) => {
     const market = await withStoredMarket(sanitizePartialPreviewMarketCard(found));
+    market.lookUpLater?.();
     return isLive && market.lookUp ? market.lookUp() : market;
   };
 

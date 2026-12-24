@@ -3,7 +3,7 @@ import "server-only";
 import { withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
 import { withEnglishName } from "@/lib/english-card-name.server";
 import { applySlabEstimatesToCard } from "@/lib/market/apply-slab-estimates.server";
-import type { CatalogPrice } from "@/lib/market/catalog-market";
+import { marketFromCatalogPrice, withSoldFinish, type CatalogPrice } from "@/lib/market/catalog-market";
 import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   isCardLookupDue,
@@ -37,6 +37,9 @@ export async function readStoredCard(slug: string | null | undefined) {
   return slug ? loadSnapshots([slug], { timeoutMs: CARD_READ_TIMEOUT_MS }) : new Map();
 }
 
+/** With a raw price in hand, slab prices are worth less of a wait. */
+const SHORT_WAIT_MS = 2_500;
+
 type StartedRead = {
   slug: string;
   snapshots: ReturnType<typeof readStoredCard>;
@@ -62,6 +65,8 @@ type StoredMarket = {
   complete: boolean;
   /** Looks up what is not stored yet. The page shows prices once this settles. */
   lookUp?: () => Promise<StoredMarket>;
+  /** Only another marketplace's raw price is missing, which can wait for the next visit. */
+  lookUpLater?: () => void;
 };
 
 /**
@@ -84,28 +89,34 @@ export async function withStoredMarket(
     return { card: bare, complete: false };
   }
   const finished = async (rows: typeof snapshots): Promise<StoredMarket> => ({
-    card: await applySlabEstimatesToCard(await applyMarketSnapshotToCard(bare, rows, daily)),
+    card: await applySlabEstimatesToCard(await applyMarketSnapshotToCard(bare, rows, daily), {
+      isTcgplayerMatch: Boolean(daily),
+    }),
     complete: true,
   });
 
   const stored = snapshots.get(card.slug);
-  if (await isCardLookupDue(card, stored)) {
+  const hasPrice = Boolean(marketFromCatalogPrice(daily, withSoldFinish(bare, daily)));
+  if (await isCardLookupDue(card, stored, { hasPrice })) {
     return {
       card: await applyMarketSnapshotToCard(bare, snapshots, daily),
       complete: false,
       lookUp: async () => {
-        const found = await lookUpCard(card, stored);
+        const found = await lookUpCard(card, stored, hasPrice ? SHORT_WAIT_MS : undefined);
         if (found) {
           return finished(new Map([[card.slug, found]]));
         }
         // Still running means its answer is on the way, so nothing is guessed yet.
-        return (await isCardLookupDue(card, stored))
+        return (await isCardLookupDue(card, stored, { hasPrice }))
           ? { card: await applyMarketSnapshotToCard(bare, snapshots, daily), complete: false }
           : finished(snapshots);
       },
     };
   }
-  return finished(snapshots);
+  const market = await finished(snapshots);
+  return hasPrice && (await isCardLookupDue(card, stored))
+    ? { ...market, lookUpLater: () => void lookUpCard(card, stored, 0) }
+    : market;
 }
 
 /** The stored row for a request the open card page makes, which also keeps the row current. */

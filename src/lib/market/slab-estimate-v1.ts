@@ -27,6 +27,9 @@ export type SlabEstimateReasonCode =
   | "thin_first_party_calibration"
   | "uncalibrated_model";
 
+/** TCGplayer lists this print under the same set, number and Pokemon as our catalog does. */
+export const TCGPLAYER_IDENTITY_SOURCE = "tcgplayer-product";
+
 export type SlabEstimateIdentity = {
   name: string;
   setCode?: string | null;
@@ -223,7 +226,9 @@ export function evaluateCanonicalIdentity(identity: SlabEstimateIdentity): {
     const confirmed =
       identity.identityStatus === "confirmed" &&
       Boolean(identity.printedCollectorNumber?.trim()) &&
-      (identity.identitySources ?? []).includes("official-detail");
+      (identity.identitySources ?? []).some(
+        (source) => source === "official-detail" || source === TCGPLAYER_IDENTITY_SOURCE,
+      );
     if (!confirmed) {
       reasonCodes.push("identity_incomplete");
     }

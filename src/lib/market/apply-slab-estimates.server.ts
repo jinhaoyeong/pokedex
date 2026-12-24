@@ -21,6 +21,7 @@ import {
   withProjectedSlabHistory,
 } from "@/lib/market/slab-estimate-card";
 import {
+  TCGPLAYER_IDENTITY_SOURCE,
   extractTrustedCatalogRawPrices,
   type SlabEstimateIdentity,
 } from "@/lib/market/slab-estimate-v1";
@@ -260,7 +261,24 @@ export async function applySlabEstimatesToMarketSlice<T extends SlabEstimateMark
   };
 }
 
-export async function applySlabEstimatesToCard(card: TcgCard, signal?: AbortSignal): Promise<TcgCard> {
+/** A Japanese card's number counts as proven once the official site or TCGplayer lists it too. */
+function withTcgplayerIdentity(ctx: SlabEstimateCardContext): SlabEstimateCardContext {
+  return ctx.language === "ja" && ctx.identityStatus !== "confirmed"
+    ? {
+        ...ctx,
+        identityStatus: "confirmed",
+        printedCollectorNumber: ctx.printedCollectorNumber ?? ctx.collectorNumber,
+        identitySources: [...(ctx.identitySources ?? []), TCGPLAYER_IDENTITY_SOURCE],
+      }
+    : ctx;
+}
+
+export async function applySlabEstimatesToCard(
+  card: TcgCard,
+  /** Its raw price came from the TCGplayer product matched to this very print. */
+  { isTcgplayerMatch = false } = {},
+): Promise<TcgCard> {
+  const context = contextFromTcgCard(card);
   const slice = await applySlabEstimatesToMarketSlice(
     {
       gradedPrices: card.gradedPrices,
@@ -268,8 +286,8 @@ export async function applySlabEstimatesToCard(card: TcgCard, signal?: AbortSign
       marketEvidence: card.marketEvidence,
       activeListings: card.activeListings,
     },
-    contextFromTcgCard(card),
-    { signal, includeActiveListings: false },
+    isTcgplayerMatch ? withTcgplayerIdentity(context) : context,
+    { includeActiveListings: false },
   );
   return {
     ...card,
