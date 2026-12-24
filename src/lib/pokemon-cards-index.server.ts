@@ -162,9 +162,9 @@ function rowToCard(row: CardIndexRow): TcgCard {
       status: "pending",
       totalCertified: null,
       grades: [],
-      source: "Supabase cards catalog",
+      source: "Cards catalog",
       fetchedAt: null,
-      note: "Card identity loaded from the Supabase cards catalog while live pricing refreshes.",
+      note: "Card identity loaded from the cards catalog while live pricing refreshes.",
     },
     portfolioDefaultQuantity: 1,
     priceHistory: [],
@@ -172,7 +172,7 @@ function rowToCard(row: CardIndexRow): TcgCard {
     recentSales: [],
     sources: [
       {
-        source: "Supabase cards catalog",
+        source: "Cards catalog",
         status: "verified",
         fetchedAt: new Date().toISOString(),
         confidence: 0.72,

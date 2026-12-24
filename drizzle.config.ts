@@ -1,6 +1,8 @@
 import { defineConfig } from "drizzle-kit";
 import { loadEnvConfig } from "@next/env";
 
+import { withoutLibpqOnlyParams } from "./src/db/connection-options";
+
 loadEnvConfig(process.cwd());
 
 function firstNonEmptyEnv(...keys: string[]) {
@@ -22,6 +24,6 @@ export default defineConfig({
   out: "./drizzle",
   dialect: "postgresql",
   dbCredentials: {
-    url: firstNonEmptyEnv("DIRECT_URL", "DATABASE_URL"),
+    url: withoutLibpqOnlyParams(firstNonEmptyEnv("DIRECT_URL", "DATABASE_URL")),
   },
 });

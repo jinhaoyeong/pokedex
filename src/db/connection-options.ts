@@ -57,6 +57,32 @@ export function isSupabaseHost(url: string): boolean {
   }
 }
 
+/** A server on this machine or a private network, such as "localhost" or a Docker service name. */
+function isLocalHost(host: string) {
+  return !host.includes(".") || host === "127.0.0.1" || host.endsWith(".localhost");
+}
+
+/** A complete address at any Postgres host other than Supabase. */
+function isOtherPostgresUrl(url: string) {
+  return URL.canParse(url) && !isSupabaseHost(url);
+}
+
+/**
+ * `channel_binding` is for libpq. This driver would send it to the server as a
+ * setting, which Postgres refuses. Neon includes it in the address it gives out.
+ */
+export function withoutLibpqOnlyParams(url: string) {
+  if (!URL.canParse(url)) {
+    return url;
+  }
+  const parsed = new URL(url);
+  if (!parsed.searchParams.has("channel_binding")) {
+    return url;
+  }
+  parsed.searchParams.delete("channel_binding");
+  return parsed.toString();
+}
+
 export function isPooledSupabaseUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -291,6 +317,13 @@ export function normalizeSupabaseRuntimeUrl(
 }
 
 export function resolveDatabaseUrl(env: NodeJS.Dict<string | undefined> = process.env): string {
+  // Someone who points DATABASE_URL at another host has moved. Supabase addresses
+  // left in the other variables must not win over it.
+  const chosen = env.DATABASE_URL?.trim();
+  if (chosen && isOtherPostgresUrl(chosen)) {
+    return withoutLibpqOnlyParams(chosen);
+  }
+
   const values = DATABASE_URL_KEYS.map((key) => env[key]?.trim()).filter(
     (value): value is string => Boolean(value),
   );
@@ -300,7 +333,22 @@ export function resolveDatabaseUrl(env: NodeJS.Dict<string | undefined> = proces
     values.find((url) => isPooledSupabaseUrl(url)) ??
     values[0] ??
     "";
-  return resolved ? normalizeSupabaseRuntimeUrl(resolved, env) : "";
+  if (!resolved || isOtherPostgresUrl(resolved)) {
+    return withoutLibpqOnlyParams(resolved);
+  }
+  return normalizeSupabaseRuntimeUrl(resolved, env);
+}
+
+/** Whether to demand TLS, for an address that does not settle it with `sslmode`. */
+function needsTls(url: string) {
+  if (isSupabaseHost(url)) {
+    return true;
+  }
+  if (!URL.canParse(url)) {
+    return false;
+  }
+  const { hostname, searchParams } = new URL(url);
+  return !searchParams.has("sslmode") && !searchParams.has("ssl") && !isLocalHost(hostname);
 }
 
 export function buildPostgresOptions(
@@ -322,7 +370,9 @@ export function buildPostgresOptions(
     idle_timeout: 20,
     max_lifetime: 60 * 10,
     connect_timeout: supabase ? 10 : 5,
-    ssl: supabase ? ("require" as const) : undefined,
+    // Left out rather than undefined: the driver lets this key, even when it is
+    // undefined, replace the address's own `sslmode` and connects without TLS.
+    ...(needsTls(url) ? { ssl: "require" as const } : {}),
   };
 }
 

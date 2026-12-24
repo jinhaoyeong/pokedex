@@ -437,6 +437,11 @@ test("card detail reads stored PSA prices and population", async () => {
   });
   assert.equal(reverse.marketPriceUsd, 7);
   assert.equal(reverse.psaPopulation.status, "pending");
+
+  // An unpriced catalog card only guesses "normal", so it still gets both.
+  const guessed = await applyMarketSnapshotToCard({ ...bare, finish: "normal", marketPriceUsd: 0 });
+  assert.equal(guessed.finish, "holofoil");
+  assert.equal(guessed.psaPopulation.totalCertified, 900);
 });
 
 test("a live grading answer cannot replace stored PSA data with estimates", async () => {

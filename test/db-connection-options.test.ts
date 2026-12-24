@@ -77,6 +77,26 @@ test("transaction pooler URLs win over session-mode DATABASE_URL", () => {
   assert.match(resolved, /pooler\.supabase\.com:6543/);
 });
 
+test("another Postgres host works from its address alone, whatever Supabase settings remain", () => {
+  const neon =
+    "postgresql://owner:p%40ss@ep-cool-name-123-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+  const resolved = resolveDatabaseUrl({
+    DATABASE_URL: neon,
+    POSTGRES_URL:
+      "postgresql://postgres.abcdefgh:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
+    NEXT_PUBLIC_SUPABASE_URL: "https://abcdefgh.supabase.co",
+  });
+  assert.equal(resolved, neon.replace("&channel_binding=require", ""));
+  // Present but undefined would make the driver ignore sslmode and skip TLS.
+  assert.equal("ssl" in buildPostgresOptions(resolved), false);
+
+  const otherPort = "postgresql://owner:secret@db.example.com:6543/app";
+  const env = { DATABASE_URL: otherPort, NEXT_PUBLIC_SUPABASE_URL: "https://abcdefgh.supabase.co" };
+  assert.equal(resolveDatabaseUrl(env), otherPort);
+  assert.equal(buildPostgresOptions(otherPort).ssl, "require");
+  assert.equal("ssl" in buildPostgresOptions(`${otherPort}?sslmode=disable`), false);
+});
+
 test("local Postgres skips SSL", () => {
   const options = buildPostgresOptions("postgresql://postgres:postgres@localhost:5432/pokedex");
   assert.equal(options.ssl, undefined);

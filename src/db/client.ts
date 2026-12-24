@@ -5,7 +5,7 @@ import { buildPostgresOptions, resolveDatabaseUrl } from "./connection-options";
 import * as schema from "./schema";
 
 /**
- * Lazy Drizzle client for the Supabase Postgres database.
+ * Lazy Drizzle client for the Postgres database.
  *
  * The connection is only created on first use so the app (including all
  * public pricing APIs and static builds) keeps working when DATABASE_URL is
@@ -44,7 +44,7 @@ export function getDb(): Database {
 
   if (!url) {
     throw new Error(
-      "DATABASE_URL is not set. Add your Supabase connection string to the environment to enable portfolio features.",
+      "DATABASE_URL is not set. Add your Postgres connection string to the environment to enable portfolio features.",
     );
   }
 

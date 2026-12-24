@@ -68,7 +68,7 @@ function ClerkAwareAccountSettings(props: Props) {
     return (
       <AccountCard
         title="Synced preferences"
-        body="These preferences are stored in Supabase and follow your Clerk account."
+        body="These preferences are saved to your account and follow you to other devices."
       >
         <div className="mt-4">
           <CurrencyForm defaultCurrency={props.preferredCurrency} />
@@ -82,7 +82,7 @@ function ClerkAwareAccountSettings(props: Props) {
       return (
         <AccountCard
           title="Couldn't sync account settings"
-          body="You're signed in, but account preferences could not be loaded from Supabase. Currency still saves on this device, and we'll retry cloud sync when you save."
+          body="You're signed in, but account preferences could not be loaded. Currency still saves on this device, and we'll retry cloud sync when you save."
         >
           <p className="mt-3 text-sm text-slate-300">
             Use the profile menu in the header to manage your account or sign out.
@@ -101,7 +101,7 @@ function ClerkAwareAccountSettings(props: Props) {
       return (
         <AccountCard
           title="Cloud sync is not configured"
-          body="You're signed in with Clerk, but DATABASE_URL is missing so preferences cannot sync to Supabase yet. Local settings below still apply on this device."
+          body="You're signed in with Clerk, but DATABASE_URL is missing so preferences cannot sync yet. Local settings below still apply on this device."
         >
           <div className="mt-4">
             <CurrencyForm defaultCurrency={props.formCurrency} />
@@ -125,7 +125,7 @@ function ClerkAwareAccountSettings(props: Props) {
   return (
     <AccountCard
       title="Sign in to sync settings"
-      body="Local app settings still work below. Sign in to store account preferences in Supabase."
+      body="Local app settings still work below. Sign in to save account preferences to your account."
     >
       <SignInButton mode="modal">
         <button type="button" className="btn btn-primary btn-sm mt-4 inline-flex">

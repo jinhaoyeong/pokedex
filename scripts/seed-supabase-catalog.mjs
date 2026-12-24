@@ -17,7 +17,7 @@ const BATCH_SIZE = Number(process.env.SEED_SUPABASE_BATCH_SIZE ?? "500");
 const DATABASE_URL = process.env.DIRECT_URL?.trim() || process.env.DATABASE_URL?.trim();
 
 if (!DATABASE_URL) {
-  console.error("Missing DIRECT_URL or DATABASE_URL. Use the direct Supabase URL for seeding.");
+  console.error("Missing DIRECT_URL or DATABASE_URL.");
   process.exit(1);
 }
 

@@ -194,8 +194,10 @@ export async function applyMarketSnapshotToCard(card: TcgCard): Promise<TcgCard>
   }
 
   const priced = snapshot.market ? applySnapshotMarket(card, snapshot.market) : card;
-  // Stored slab data belongs to the crawled finish only.
-  const sameFinish = !card.finish || !snapshot.card.finish || card.finish === snapshot.card.finish;
+  // Stored slab data belongs to the crawled finish only. Read from the priced
+  // card, because a catalog card's guessed finish is corrected along with its price.
+  const sameFinish =
+    !priced.finish || !snapshot.card.finish || priced.finish === snapshot.card.finish;
   if (!snapshot.psa || !sameFinish) {
     return priced;
   }

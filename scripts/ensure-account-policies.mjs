@@ -73,9 +73,18 @@ function poolerRegionFromEnv() {
   return vercelRegion ? vercelMap[vercelRegion] ?? null : null;
 }
 
+function isSupabase(value) {
+  return /\.supabase\.(co|com)$/i.test(new URL(value).hostname);
+}
+
 function normalizeSupabaseUrl(url) {
   try {
     const parsed = new URL(url);
+    // Only for libpq; this driver would send it to the server, which refuses it.
+    parsed.searchParams.delete("channel_binding");
+    if (!isSupabase(url)) {
+      return parsed.toString();
+    }
     const host = parsed.hostname.toLowerCase();
     const ref =
       projectRefFromValue(url) ||
@@ -124,7 +133,10 @@ const pooledCandidates = [
   .map((value) => value?.trim())
   .filter(Boolean);
 
-const rawUrl = pooledCandidates.find((value) => isPooled(value)) || pooledCandidates[0] || direct;
+// Same rule as the app: DATABASE_URL at another host wins over old Supabase ones.
+const chosen = process.env.DATABASE_URL?.trim();
+const movedUrl = chosen && URL.canParse(chosen) && !isSupabase(chosen) ? chosen : null;
+const rawUrl = movedUrl || pooledCandidates.find((value) => isPooled(value)) || pooledCandidates[0] || direct;
 const url = rawUrl ? normalizeSupabaseUrl(rawUrl) : "";
 
 if (!url) {
@@ -138,13 +150,12 @@ const migrationFiles = [
   "0013_pokedex_market_observations.sql",
   "0014_market_estimate_diagnostics.sql",
 ];
-const supabase = /supabase\.(co|com)|pooler\.supabase/i.test(url);
-
 const sql = postgres(url, {
   prepare: false,
   max: 1,
   connect_timeout: 10,
-  ssl: supabase ? "require" : undefined,
+  // Left out for other hosts, so the address's own sslmode decides.
+  ...(URL.canParse(url) && isSupabase(url) ? { ssl: "require" } : {}),
 });
 
 try {

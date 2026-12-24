@@ -22,7 +22,7 @@ export async function updateAccountCurrency(formData: FormData) {
   try {
     await updateCurrentAccountCurrency(preferredCurrency);
   } catch (error) {
-    console.error("Failed to persist account currency to Supabase", error);
+    console.error("Failed to save account currency", error);
   }
 
   const cookieStore = await cookies();
