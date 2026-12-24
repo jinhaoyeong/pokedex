@@ -297,6 +297,10 @@ test("WOTC Base Set holos still split when TCGPlayer only lists a holofoil bucke
   assert.equal(setHasFirstEditionPrints({ setId: "base1", setName: "Base" }), true);
   assert.equal(setHasFirstEditionPrints({ setId: "base4", setName: "Base Set 2" }), false);
   assert.equal(setHasFirstEditionPrints({ setId: "sv3pt5", setName: "151" }), false);
+  assert.equal(setHasFirstEditionPrints({ setId: "base5", setName: "Team Rocket" }), true);
+  assert.equal(setHasFirstEditionPrints({ setId: "ex7", setName: "Team Rocket Returns" }), false);
+  assert.equal(setHasFirstEditionPrints({ setId: "SV10", setName: "The Glory of Team Rocket" }), false);
+  assert.equal(setHasFirstEditionPrints({ setId: "ecard1", setName: "Expedition Base Set" }), false);
 
   const attached = attachFinishMarketsToCard(
     {

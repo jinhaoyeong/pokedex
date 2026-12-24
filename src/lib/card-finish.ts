@@ -89,12 +89,13 @@ const FIRST_EDITION_SET_IDS = new Set([
   "neo2",
   "neo3",
   "neo4",
-  "ecard1",
-  "ecard2",
-  "ecard3",
 ]);
 
-const NO_FIRST_EDITION_SET_IDS = new Set(["base4", "base6", "lc"]);
+// English 1st Editions ended with Neo Destiny. The e-Card sets had them in Japan only.
+const NO_FIRST_EDITION_SET_IDS = new Set(["base4", "base6", "lc", "ecard1", "ecard2", "ecard3"]);
+
+/** Later sets named after Team Rocket, which are not the Team Rocket set of 2000. */
+const LATER_TEAM_ROCKET_SETS = /\bteam rocket returns\b|\bglory of team rocket\b|\bdestined rivals\b/i;
 
 export function setHasFirstEditionPrints(card: {
   setId?: string | null;
@@ -111,7 +112,11 @@ export function setHasFirstEditionPrints(card: {
   }
 
   const name = `${card.setEnglishName ?? ""} ${card.setName ?? ""}`.replace(/\s+/g, " ").trim();
-  if (/\bbase set\s*2\b/i.test(name) || /\blegendary collection\b/i.test(name)) {
+  if (
+    /\bbase set\s*2\b/i.test(name) ||
+    /\blegendary collection\b/i.test(name) ||
+    LATER_TEAM_ROCKET_SETS.test(name)
+  ) {
     return false;
   }
 
