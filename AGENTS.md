@@ -24,6 +24,7 @@ See `package.json` scripts:
 - **Seed cards index:** `npm run db:seed:cards-index` (EN/JP card identities, 1998–2026 sets → `pokemon-cards-index.sqlite`)
 - **Seed all local DBs:** `npm run db:seed:all` (names + sets + cards index)
 - **Export learned cards:** `npm run db:export:cards-cache` (writes high-trust cards from `pokemon-cards-cache.sqlite` into `data/pokemon-cards-seed.json` for new deploys)
+- **Set up the database:** `npm run db:setup` signs in to Neon, creates the project, saves `DATABASE_URL` to `.env.local`, creates the tables and fills them; safe to rerun, and it uses an existing `DATABASE_URL` when there is one. `-- --copy-url` copies the address for Vercel. Guide: `.claude/skills/setup-database/SKILL.md`
 - **Crawl market snapshots:** `npm run crawl:market` (needs the cards index; stores raw price, 7-day move and PSA data in the gitignored `data/pokemon-market-snapshots.sqlite`). Defaults to 50 cards; `CRAWL_MAX=0` walks the full catalog. Safe to interrupt and rerun. Knobs: `CRAWL_MAX`, `CRAWL_CONCURRENCY`, `CRAWL_DELAY_MS`, `CRAWL_LANG` (`all`/`en`/`ja`), `CRAWL_TTL_HOURS`, `CRAWL_DETAIL_MAX`
 - **Publish market snapshots:** `npm run crawl:publish` copies crawled rows that changed to the Postgres table `market_snapshots`, which is what the deployed app reads (needs `DATABASE_URL` and `npm run db:migrate`)
 - **Dev:** `npm run dev`

@@ -21,7 +21,12 @@ if (!DATABASE_URL) {
   process.exit(1);
 }
 
-const sql = postgres(DATABASE_URL, {
+const address = new URL(DATABASE_URL);
+// Only for libpq; this driver would send it to the server, which refuses it.
+address.searchParams.delete("channel_binding");
+
+const sql = postgres(address.toString(), {
+  onnotice: () => {},
   max: 1,
   prepare: false,
   idle_timeout: 20,
@@ -662,7 +667,7 @@ async function main() {
 main()
   .then(async () => {
     await sql.end();
-    console.log("Supabase catalog seed complete.");
+    console.log("Catalog import complete.");
   })
   .catch(async (error) => {
     await sql.end({ timeout: 5 });
