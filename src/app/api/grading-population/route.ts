@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { parseCardFinishId } from "@/lib/card-finish";
 import { fetchGradingPopulations } from "@/lib/grading/population-service";
 import { applySnapshotPsaToGradingMarket } from "@/lib/market/market-snapshot-overlay.server";
+import { readStoredCard } from "@/lib/market/stored-card-market.server";
 import {
   buildPopulationKey,
   readStoredPopulation,
@@ -67,10 +68,15 @@ export async function GET(request: Request) {
     [...params.entries()].sort(([left], [right]) => left.localeCompare(right)),
   ).toString()}`;
   /** The market crawler may hold a later census for this print. */
+  const slug = params.get("slug")?.trim();
+  const crawled = await readStoredCard(slug);
+  // An answer that misses a stored count must not be kept for an hour.
+  const cacheControl = crawled ? EDGE_CACHE_CONTROL : "no-store";
   const withCrawledCensus = async (census: PsaPopulationSnapshot | null) => {
     const merged = await applySnapshotPsaToGradingMarket(
       { psaPopulation: census },
-      { slug: params.get("slug")?.trim(), finish: parseCardFinishId(params.get("finish")) },
+      { slug, finish: parseCardFinishId(params.get("finish")) },
+      crawled ?? new Map(),
     );
     return merged.psaPopulation;
   };
@@ -82,7 +88,7 @@ export async function GET(request: Request) {
 
   if (memoized) {
     return NextResponse.json(await withLatestCensus(memoized), {
-      headers: { "Cache-Control": EDGE_CACHE_CONTROL, "X-Memory-Cache": "hit" },
+      headers: { "Cache-Control": cacheControl, "X-Memory-Cache": "hit" },
     });
   }
 
@@ -123,7 +129,7 @@ export async function GET(request: Request) {
   const known = await withCrawledCensus(stored?.snapshot ?? null);
   if (known && (known.grades.length > 0 || censusHasSignal(stored?.snapshot))) {
     return NextResponse.json(storedCensusResult(known), {
-      headers: { "Cache-Control": EDGE_CACHE_CONTROL, "X-Population-Source": "store" },
+      headers: { "Cache-Control": cacheControl, "X-Population-Source": "store" },
     });
   }
 
@@ -182,7 +188,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(await withLatestCensus(result), {
       headers: {
-        "Cache-Control": hasSignal ? EDGE_CACHE_CONTROL : "no-store",
+        "Cache-Control": hasSignal ? cacheControl : "no-store",
       },
     });
   } catch (error) {

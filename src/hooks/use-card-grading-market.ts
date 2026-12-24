@@ -19,6 +19,7 @@ import {
   shouldPreserveCatalogMarketPrice,
 } from "@/lib/localized-set-market";
 import { LIVE_MARKET_CLIENT_TIMEOUT_MS, CARD_DETAIL_FIRST_PAINT_CLIENT_MS } from "@/lib/market/grading-budgets";
+import { marketCompleteness, withMarketFrom } from "@/lib/card-detail-catalog-merge";
 import { applyCanonicalJapaneseIdentityToCard } from "@/lib/japanese-market-identity";
 import { mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
 import {
@@ -28,11 +29,11 @@ import {
   mergeLiveRecentSales,
   shouldApplyLiveMarketPayload,
 } from "@/lib/market/live-market-merge";
+import { hasStoredMarketPrice, lookupMayReplacePrice } from "@/lib/market/stored-price";
 import {
   buildPriceLookupParams,
   getPriceLookupUsd,
   isEstimatedPriceResult,
-  isVerifiedPriceResult,
   type PriceLookupPayload,
   type PriceLookupProviderResult,
 } from "@/lib/price/price-query";
@@ -52,7 +53,8 @@ import type {
   TcgCard,
 } from "@/types/pokemon";
 
-const LIVE_MARKET_RETRY_ATTEMPTS = 1;
+/** The second attempt only runs when the database did not answer the first. */
+const LIVE_MARKET_RETRY_ATTEMPTS = 2;
 const PREVIEW_MARKET_SOURCE =
   /static grail preview|bundled grail preview|premium preview composite|preview model|partial cached/i;
 
@@ -77,6 +79,8 @@ function delay(ms: number, signal: AbortSignal) {
 
 export type GradingMarketPayload = {
   timedOut?: boolean;
+  /** The database did not answer, so stored prices may exist that are not in here. */
+  storedReadFailed?: boolean;
   status?: string;
   marketIdentity?: JapaneseMarketIdentity | null;
   psaPopulation: PsaPopulationSnapshot | null;
@@ -728,6 +732,19 @@ export function useCardGradingMarket(card: TcgCard) {
     enrichedCardRef.current = enrichedCard;
   }, [enrichedCard]);
 
+  // The page's own read can miss the stored prices when the database is waking
+  // up. When a later copy of the card has them, take them.
+  useEffect(() => {
+    queueMicrotask(() => {
+      setEnrichedState((current) =>
+        current.sourceSlug === sanitizedCard.slug &&
+        marketCompleteness(sanitizedCard) > marketCompleteness(current.card)
+          ? { sourceSlug: current.sourceSlug, card: withMarketFrom(current.card, sanitizedCard) }
+          : current,
+      );
+    });
+  }, [sanitizedCard]);
+
   const applyGradingData = useCallback((data: GradingMarketPayload | null, signal?: AbortSignal) => {
       if (!data || signal?.aborted) {
         return;
@@ -1015,15 +1032,24 @@ export function useCardGradingMarket(card: TcgCard) {
       // outranks it and is left alone. applyVerifiedPricePayload reads the
       // payload's own evidence to mark it estimated, so it lands labelled
       // rather than passing itself off as a confirmed market value.
-      if (!isVerifiedPriceResult(data)) {
-        const existingCard =
-          enrichedCardRef.current.slug === activeCard.slug
-            ? enrichedCardRef.current
-            : activeSanitizedCard;
-
-        if (getHeadlineMarketPriceUsd(existingCard) > 0) {
-          return;
-        }
+      //
+      // The same goes for another catalog price, and for a price the crawler
+      // stored: this answer can take five seconds, and swapping one marketplace
+      // price for another that late reads as the first having been wrong.
+      const existingCard =
+        enrichedCardRef.current.slug === activeCard.slug
+          ? enrichedCardRef.current
+          : activeSanitizedCard;
+      if (
+        !lookupMayReplacePrice(
+          {
+            headlineUsd: getHeadlineMarketPriceUsd(existingCard),
+            stored: hasStoredMarketPrice(marketCardRef.current) || hasStoredMarketPrice(existingCard),
+          },
+          data,
+        )
+      ) {
+        return;
       }
 
       priceOverrideRef.current = lookupUsd;
@@ -1039,17 +1065,19 @@ export function useCardGradingMarket(card: TcgCard) {
     };
 
     async function runFullEnrichment() {
-      const pricePromise = fetch(
-        `/api/price?${buildPriceLookupParams(activeCard).toString()}`,
-        {
-          cache: "no-store",
-          signal: controller.signal,
-        },
-      )
-        .then(async (response) =>
-          response.ok ? ((await response.json()) as PriceLookupPayload) : null,
-        )
-        .catch(() => null);
+      // With a stored price there is nothing to look up. Japanese cards still ask,
+      // because the same answer confirms which print they are.
+      const pricePromise =
+        hasStoredMarketPrice(activeCard) && activeCard.language !== "ja"
+          ? Promise.resolve(null)
+          : fetch(`/api/price?${buildPriceLookupParams(activeCard).toString()}`, {
+              cache: "no-store",
+              signal: controller.signal,
+            })
+              .then(async (response) =>
+                response.ok ? ((await response.json()) as PriceLookupPayload) : null,
+              )
+              .catch(() => null);
 
       void pricePromise.then((priceData) => {
         if (!controller.signal.aborted) {
@@ -1076,10 +1104,8 @@ export function useCardGradingMarket(card: TcgCard) {
           hasResolvedSlabValues(currentCard) ||
           hasPrimaryLiveMarketPanels(payload) ||
           hasPrimaryLiveMarketPanels(currentCard);
-        const requestFinished =
-          Boolean(payload) && payload?.timedOut !== true && payload?.status !== "timeout";
 
-        if (hasPrimaryData || requestFinished) {
+        if (hasPrimaryData || !payload?.storedReadFailed) {
           setIsLoadingCore(false);
           break;
         }

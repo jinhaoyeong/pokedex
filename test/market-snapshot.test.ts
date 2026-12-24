@@ -35,11 +35,12 @@ import {
   type SnapshotDb,
 } from "../src/lib/market/market-snapshot-store.server";
 import type { PokeInvestLookup } from "../src/lib/market/pokeinvest-provider";
+import { withStoredMarket } from "../src/lib/market/stored-card-market.server";
 import { bestTcgdexUsd } from "../src/lib/price/providers/tcgdex";
 import { fetchPublicPageDirect, PublicPageBlockedError } from "../src/lib/public-page-fetch";
 import type { TcgdexCardResponse } from "../src/lib/pokemon-tcg/api-types";
 import { cardWeekChange } from "../src/lib/trending";
-import type { GradedPrice, PsaPopulationSnapshot, SaleRecord } from "../src/types/pokemon";
+import type { GradedPrice, PsaPopulationSnapshot, SaleRecord, TcgCard } from "../src/types/pokemon";
 
 const DAY_MS = 86_400_000;
 const NOW = Date.now();
@@ -442,6 +443,48 @@ test("card detail reads stored PSA prices and population", async () => {
   const guessed = await applyMarketSnapshotToCard({ ...bare, finish: "normal", marketPriceUsd: 0 });
   assert.equal(guessed.finish, "holofoil");
   assert.equal(guessed.psaPopulation.totalCertified, 900);
+});
+
+test("a card page shows stored prices, never ones saved by an earlier view", async () => {
+  await crawlCard(db, target(), sources(catalog(), psaHit), NOW);
+  const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
+  const saved: TcgCard = {
+    ...bare,
+    gradedPrices: [
+      ...bare.gradedPrices,
+      { grade: "PSA 9", value: 1851, source: "TCGFish market snapshot", evidenceType: "guide_snapshot" },
+    ] as TcgCard["gradedPrices"],
+    psaPopulation: {
+      ...bare.psaPopulation,
+      status: "verified",
+      totalCertified: 29401,
+      grades: [{ grade: "PSA 1", count: 20587 }] as TcgCard["psaPopulation"]["grades"],
+    },
+  };
+  const sourcesOf = (card: TcgCard) => card.gradedPrices.map((price) => price.source ?? "").join("|");
+
+  const shown = await withStoredMarket(saved);
+  assert.equal(shown.complete, true);
+  assert.equal(shown.card.gradedPrices.find((price) => price.grade === "PSA 10")?.value, 480);
+  assert.equal(shown.card.psaPopulation.totalCertified, 900);
+  assert.doesNotMatch(sourcesOf(shown.card), /TCGFish/);
+
+  // Nothing is stored for this print, so nothing but labelled estimates may appear.
+  const unknown = await withStoredMarket({ ...saved, slug: "sv8-999" });
+  assert.equal(unknown.complete, true);
+  assert.equal(unknown.card.psaPopulation.totalCertified, null);
+  for (const price of unknown.card.gradedPrices.filter((row) => row.grade !== "Ungraded")) {
+    assert.equal(price.evidenceType, "estimate");
+  }
+
+  // The database did not answer: no estimates, because real prices may be stored.
+  const slow = await withStoredMarket(saved, { slug: saved.slug, snapshots: Promise.resolve(null) });
+  assert.equal(slow.complete, false);
+  assert.deepEqual(
+    slow.card.gradedPrices.filter((price) => price.grade !== "Ungraded"),
+    [],
+  );
+  assert.equal(slow.card.psaPopulation.totalCertified, null);
 });
 
 test("a live grading answer cannot replace stored PSA data with estimates", async () => {

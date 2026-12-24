@@ -435,6 +435,36 @@ export function selectFinishMarketUsd(
   return preferred?.ungradedUsd ?? 0;
 }
 
+/**
+ * The card as the page should show it for a finish. When that is the finish the
+ * card already has, its slab prices, population and sales are for this very print
+ * and stay; dropping them left every page with only a raw price until a second
+ * request brought them back.
+ */
+export function showCardFinish(card: TcgCard, finish: CardFinishId): TcgCard {
+  const own =
+    card.finish ??
+    inferPrimaryFinish(
+      card.rarity,
+      (card.finishMarkets ?? []).map((market) => market.id),
+      card.englishName ?? card.name,
+    );
+  const listed = card.finishMarkets?.find((market) => market.id === finish);
+  // A 1st Edition print must never inherit the Unlimited price or its slabs.
+  const priceIsAnotherPrints =
+    isFirstEditionFinish(finish) && Boolean(listed) && listed?.ungradedUsd !== card.marketPriceUsd;
+  if (own !== finish || priceIsAnotherPrints) {
+    return applySelectedFinish(card, finish);
+  }
+  return card.finishMarkets?.length
+    ? { ...card, finish }
+    : {
+        ...card,
+        finish,
+        finishMarkets: [{ id: finish, ...FINISH_META[finish], ungradedUsd: card.marketPriceUsd }],
+      };
+}
+
 export function applySelectedFinish(card: TcgCard, finish: CardFinishId): TcgCard {
   const markets = card.finishMarkets?.length
     ? card.finishMarkets

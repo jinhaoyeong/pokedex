@@ -13,6 +13,7 @@ import {
   formatBilingualName,
   normalizeSetCode,
 } from "@/lib/pokemon-tcg/text-and-collector-utils";
+import { STORED_PRICE_METHODOLOGY } from "@/lib/market/stored-price";
 import { EUR_TO_USD } from "@/lib/price/providers/shared";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
 import type {
@@ -429,7 +430,7 @@ export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCa
       confidenceScore: 0.64,
       sourceCount: 1,
       sampleCount: 0,
-      methodology: "Latest marketplace price collected by the market crawler.",
+      methodology: STORED_PRICE_METHODOLOGY,
       sources: [
         {
           source,

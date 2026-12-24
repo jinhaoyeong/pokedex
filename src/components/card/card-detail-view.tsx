@@ -13,7 +13,7 @@ import { CardGradingMarketProvider } from "@/components/card/card-grading-market
 import { CardMarketPrice } from "@/components/card/card-market-price";
 import { GradedMarketPanel } from "@/components/card/graded-market-panel";
 import { AddToPortfolioButton } from "@/components/portfolio/add-to-portfolio-button";
-import { applySelectedFinish, inferPrimaryFinish, parseCardFinishId } from "@/lib/card-finish";
+import { inferPrimaryFinish, parseCardFinishId, showCardFinish } from "@/lib/card-finish";
 import { buildSetSearchHref } from "@/lib/set-search-href";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
@@ -50,7 +50,7 @@ export function CardDetailView({ card }: { card: TcgCard }) {
     return card.finish ?? inferPrimaryFinish(card.rarity, availableFinishes, card.englishName ?? card.name);
   });
   const displayCard = useMemo(
-    () => applySelectedFinish(card, selectedFinish),
+    () => showCardFinish(card, selectedFinish),
     [card, selectedFinish],
   );
   const setHref = buildSetSearchHref(card);

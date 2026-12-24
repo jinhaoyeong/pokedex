@@ -77,7 +77,7 @@ function applySnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
 /** Adds stored raw prices and 7-day moves to search and set-browse tiles. */
 export async function overlaySnapshotPrices(results: SearchResult[]): Promise<SearchResult[]> {
   const snapshots = await loadSnapshots(results.map((result) => result.card.slug));
-  if (!snapshots.size) {
+  if (!snapshots?.size) {
     return results;
   }
 
@@ -178,8 +178,11 @@ function withSnapshotPsa<T extends PsaSlice>(slice: T, psa: SnapshotPsa) {
 export async function applySnapshotPsaToGradingMarket<T extends PsaSlice>(
   payload: T,
   print: { slug?: string | null; finish?: CardFinishId | null },
+  loaded?: Awaited<ReturnType<typeof loadSnapshots>>,
 ): Promise<T> {
-  const snapshot = print.slug ? (await loadSnapshots([print.slug])).get(print.slug) : undefined;
+  const snapshot = print.slug
+    ? (loaded ?? (await loadSnapshots([print.slug])))?.get(print.slug)
+    : undefined;
   // Stored slab data belongs to the crawled finish only.
   const sameFinish =
     !print.finish || !snapshot?.card.finish || print.finish === snapshot.card.finish;
@@ -187,8 +190,11 @@ export async function applySnapshotPsaToGradingMarket<T extends PsaSlice>(
 }
 
 /** Card detail: stored raw price, slab prices, population and sales, with no outside calls. */
-export async function applyMarketSnapshotToCard(card: TcgCard): Promise<TcgCard> {
-  const snapshot = (await loadSnapshots([card.slug])).get(card.slug);
+export async function applyMarketSnapshotToCard(
+  card: TcgCard,
+  loaded?: Awaited<ReturnType<typeof loadSnapshots>>,
+): Promise<TcgCard> {
+  const snapshot = (loaded ?? (await loadSnapshots([card.slug])))?.get(card.slug);
   if (!snapshot) {
     return card;
   }

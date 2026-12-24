@@ -10,7 +10,7 @@ import {
   getStashedCardForNavigation,
   warmClientCardCache,
 } from "@/lib/client-catalog-cache";
-import { shouldKeepCurrentCatalogCard } from "@/lib/card-detail-catalog-merge";
+import { mergeCatalogCard, withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
 import type { TcgCard } from "@/types/pokemon";
 
@@ -69,12 +69,19 @@ export function CardDetailLoader({
     // Browser caches are intentionally read after hydration. Reading them in
     // the useState initializer makes the client render a card while the server
     // rendered the skeleton, producing a hydration mismatch.
-    const clientCard =
-      getStashedCardForNavigation(slug) ?? getCachedClientCard(slug);
+    // They only stand in when the server sent no card: its copy has the newest
+    // stored prices, and replacing it made them vanish and come back.
+    const clientCard = initialCard
+      ? null
+      : (getStashedCardForNavigation(slug) ?? getCachedClientCard(slug));
     if (clientCard) {
       queueMicrotask(() => {
         if (!controller.signal.aborted) {
-          setState({ status: "ready", card: clientCard });
+          setState((current) =>
+            current.status === "ready"
+              ? current
+              : { status: "ready", card: withoutSlabMarket(clientCard) },
+          );
         }
       });
     }
@@ -123,9 +130,8 @@ export function CardDetailLoader({
           }
 
           if (current.status === "ready" && next.status === "ready") {
-            if (shouldKeepCurrentCatalogCard(current.card, next.card)) {
-              return current;
-            }
+            const card = mergeCatalogCard(current.card, next.card);
+            return card === current.card ? current : { status: "ready", card };
           }
 
           return next;

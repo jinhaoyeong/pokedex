@@ -70,7 +70,7 @@ export function marketFailureCopy(kind: MarketFailureKind): string {
     case "api_ban":
       return "The grading source blocked or rate-limited this lookup (Cloudflare / API ban), not a missing card identity in this app.";
     case "timeout":
-      return "The grading source timed out inside the card-detail budget. A retry can recover once the source answers.";
+      return "No graded data is available for this print right now. It may not have been collected yet.";
     case "code":
       return "A provider or parser error failed this lookup. This is an app/source-integration issue, not a missing print.";
     case "no_match":

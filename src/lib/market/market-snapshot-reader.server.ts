@@ -2,6 +2,7 @@ import "server-only";
 
 import { and, desc, eq, gt, gte, inArray, or } from "drizzle-orm";
 
+import { isDatabaseConfigured } from "@/db/client";
 import { withCacheDb } from "@/db/safe-db";
 import { marketSnapshots } from "@/db/schema";
 import { SNAPSHOT_PRICE_MAX_AGE_MS } from "@/lib/market/market-snapshot";
@@ -21,6 +22,8 @@ import type { CardLanguageFilter } from "@/types/pokemon";
  * "no snapshot", never a slow or broken page.
  */
 const READ_TIMEOUT_MS = 1_000;
+/** One card's page can wait a little longer: a sleeping database needs about a second to wake. */
+export const CARD_READ_TIMEOUT_MS = 2_000;
 const MOVERS_TTL_MS = 5 * 60_000;
 
 type PublishedRow = typeof marketSnapshots.$inferSelect;
@@ -38,11 +41,14 @@ function fromPublished(row: PublishedRow, nowMs: number) {
   );
 }
 
-/** Keyed by the slug that was asked for, like `readSnapshots`. */
+/**
+ * Keyed by the slug that was asked for, like `readSnapshots`. Null means the
+ * database did not answer, which is not the same as having nothing stored.
+ */
 export async function loadSnapshots(
   slugs: string[],
-  nowMs = Date.now(),
-): Promise<Map<string, StoredSnapshot>> {
+  { nowMs = Date.now(), timeoutMs = READ_TIMEOUT_MS }: { nowMs?: number; timeoutMs?: number } = {},
+): Promise<Map<string, StoredSnapshot> | null> {
   if (hasLocalSnapshots()) {
     return readSnapshots(slugs, nowMs);
   }
@@ -57,10 +63,13 @@ export async function loadSnapshots(
         .select()
         .from(marketSnapshots)
         .where(or(inArray(marketSnapshots.slug, slugs), inArray(marketSnapshots.catalogSlug, slugs))),
-    { timeoutMs: READ_TIMEOUT_MS },
+    { timeoutMs },
   );
+  if (!rows) {
+    return isDatabaseConfigured() ? null : found;
+  }
   const wanted = new Set(slugs);
-  for (const row of rows ?? []) {
+  for (const row of rows) {
     const snapshot = fromPublished(row, nowMs);
     for (const key of [row.catalogSlug, row.slug]) {
       if (snapshot && key && wanted.has(key)) {

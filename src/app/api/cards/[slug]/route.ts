@@ -5,8 +5,7 @@ import { getCardCatalogCached } from "@/lib/card-catalog";
 import { lookupBundledCardBySlug } from "@/lib/bundled-cards";
 import { getCardBySlug } from "@/lib/cards";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
-import { applyImmediateSlabEstimatesToCard } from "@/lib/market/apply-slab-estimates.server";
-import { applyMarketSnapshotToCard } from "@/lib/market/market-snapshot-overlay.server";
+import { withStoredMarket } from "@/lib/market/stored-card-market.server";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
 import { readCachedResponse, writeCachedResponse } from "@/lib/server-response-cache";
 import type { TcgCard } from "@/types/pokemon";
@@ -35,15 +34,16 @@ export async function GET(
   const memoized = readCachedResponse<Record<string, unknown>>(memoKey);
 
   if (memoized) {
-    const memoizedCard =
+    const stored =
       memoized.card && typeof memoized.card === "object"
-        ? applyImmediateSlabEstimatesToCard(
-            await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(memoized.card as TcgCard)),
-          )
-        : undefined;
+        ? await withStoredMarket(sanitizePartialPreviewMarketCard(memoized.card as TcgCard))
+        : null;
 
-    return NextResponse.json({ ...memoized, ...(memoizedCard ? { card: memoizedCard } : {}) }, {
-      headers: { "Cache-Control": EDGE_CACHE_CONTROL, "X-Memory-Cache": "hit" },
+    return NextResponse.json({ ...memoized, ...(stored ? { card: stored.card } : {}) }, {
+      headers: {
+        "Cache-Control": stored && !stored.complete ? "no-store" : EDGE_CACHE_CONTROL,
+        "X-Memory-Cache": "hit",
+      },
     });
   }
 
@@ -58,11 +58,9 @@ export async function GET(
     const localCard = lookupBundledCardBySlug(slug) ?? getCardBySlug(slug);
 
     if (localCard && !isPokemonTcgPocketPrint(localCard)) {
-      const sanitizedCard = applyImmediateSlabEstimatesToCard(
-        await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(localCard)),
-      );
+      const stored = await withStoredMarket(sanitizePartialPreviewMarketCard(localCard));
       return NextResponse.json(
-        { card: sanitizedCard, source: "local", degraded: true },
+        { card: stored.card, source: "local", degraded: true },
         {
           headers: {
             "Cache-Control": "no-store",
@@ -88,10 +86,9 @@ export async function GET(
   }
 
   if (card && !isPokemonTcgPocketPrint(card)) {
+    const stored = await withStoredMarket(sanitizePartialPreviewMarketCard(card));
     const payload = {
-      card: applyImmediateSlabEstimatesToCard(
-        await applyMarketSnapshotToCard(sanitizePartialPreviewMarketCard(card)),
-      ),
+      card: stored.card,
       source: source ?? (getCardBySlug(slug) ? "local" : "live"),
     };
     const factsReady = !needsCatalogFactHydration(card);
@@ -101,7 +98,8 @@ export async function GET(
 
     return NextResponse.json(payload, {
       headers: {
-        "Cache-Control": factsReady ? EDGE_CACHE_CONTROL : "no-store",
+        // Prices missing because the database was slow must not be kept for an hour.
+        "Cache-Control": factsReady && stored.complete ? EDGE_CACHE_CONTROL : "no-store",
       },
     });
   }

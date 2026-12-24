@@ -3406,7 +3406,8 @@ function parseTcgFishPopulation(html: string, url: string): PsaPopulationSnapsho
   for (const grade of [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]) {
     const patterns = [
       new RegExp(
-        `PSA(?:\\s|<!-- -->)*${grade}[\\s\\S]{0,220}?ecom-population-section-value[^>]*>([0-9,]+)<`,
+        // (?!\d): "PSA 1" must not match the start of "PSA 10" and take its count.
+        `PSA(?:\\s|<!-- -->)*${grade}(?!\\d)[\\s\\S]{0,220}?ecom-population-section-value[^>]*>([0-9,]+)<`,
         "i",
       ),
       new RegExp(

@@ -1385,7 +1385,9 @@ export function GradedMarketPanel({
                     displayCard.psaPopulation,
                     isRefreshingMarket,
                     hasMarketFallbackEvidence(displayCard),
-                    sourceFailure?.copy,
+                    // Pages only read stored data, so "timed out, retry" would promise
+                    // something that a retry cannot do.
+                    sourceFailure?.kind === "timeout" ? undefined : sourceFailure?.copy,
                   )}
                 </p>
                 {!isRefreshingMarket ? (

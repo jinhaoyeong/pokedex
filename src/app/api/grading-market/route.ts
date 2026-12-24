@@ -24,6 +24,7 @@ import { isGuideSecretRareCardId } from "@/lib/price/japanese-list-price";
 import { lookupPriceChartingSetGuidePrice } from "@/lib/market/pricecharting-set-guide.server";
 import { applySlabEstimatesToMarketSlice } from "@/lib/market/apply-slab-estimates.server";
 import { applySnapshotPsaToGradingMarket } from "@/lib/market/market-snapshot-overlay.server";
+import { readStoredCard } from "@/lib/market/stored-card-market.server";
 import { applyCollectionPopulation } from "@/lib/market/collection-population.server";
 import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import type {
@@ -420,8 +421,15 @@ export async function GET(request: Request) {
       canonicalIdentity?.officialCardId,
       officialCardId,
     ]);
-    const payload = await applySlabEstimatesToMarketSlice(
-      await applySnapshotPsaToGradingMarket(withCollection, { slug: cardSlug, finish }),
+    const stored = await readStoredCard(cardSlug);
+    const withStored = await applySnapshotPsaToGradingMarket(
+      withCollection,
+      { slug: cardSlug, finish },
+      stored ?? new Map(),
+    );
+    // No estimates when the read failed: real slab prices may be stored.
+    const payload = !stored ? withStored : await applySlabEstimatesToMarketSlice(
+      withStored,
       {
         slug: cardSlug ?? officialCardId ?? undefined,
         name: cardName,
@@ -442,6 +450,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ...payload,
+        storedReadFailed: !stored,
         status: "identity_incomplete",
         identityStatus: canonicalIdentity?.identityStatus ?? null,
         marketIdentity: canonicalIdentity,
@@ -688,8 +697,15 @@ export async function GET(request: Request) {
     ]);
 
     const trustedRawUsd = Number(searchParams.get("trustedRawUsd") ?? "");
-    payload = (await applySlabEstimatesToMarketSlice(
-      await applySnapshotPsaToGradingMarket(payload, { slug: cardSlug, finish }),
+    const stored = await readStoredCard(cardSlug);
+    payload = await applySnapshotPsaToGradingMarket(
+      payload,
+      { slug: cardSlug, finish },
+      stored ?? new Map(),
+    );
+    // No estimates when the read failed: real slab prices may be stored.
+    payload = !stored ? payload : (await applySlabEstimatesToMarketSlice(
+      payload,
       {
         slug: cardSlug ?? canonicalIdentity?.officialCardId ?? undefined,
         name: lookupCardName,
@@ -798,6 +814,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ...payload,
+        storedReadFailed: !stored,
         status: responseStatus,
         timedOut,
         identityStatus: canonicalIdentity?.identityStatus ?? null,
