@@ -596,7 +596,7 @@ function cardsIndex() {
   return index;
 }
 
-test("crawl order puts recent chase cards first and skips cards tried within the TTL", async () => {
+test("crawl order puts cards owed a PSA lookup first, then recent chase cards, and skips cards tried within the TTL", async () => {
   const index = cardsIndex();
   const options = { language: "all" as const, ttlMs: DAY_MS, max: 0, nowMs: NOW };
   assert.deepEqual(
@@ -619,9 +619,27 @@ test("crawl order puts recent chase cards first and skips cards tried within the
 
   assert.deepEqual(
     selectCrawlTargets(index, db, { ...options, language: "en" }).map((item) => item.slug),
-    ["old-chase", "new-common", "old-common"],
+    ["old-common", "old-chase", "new-common"],
   );
   assert.equal(selectCrawlTargets(index, db, { ...options, max: 2 }).length, 2);
+});
+
+test("a capped daily crawl reaches new cards instead of refreshing the same ones", async () => {
+  const index = cardsIndex();
+  const tried = (id: string, daysAgo: number) =>
+    crawlCard(db, target({ slug: id, cardId: id }), sources(catalog()), NOW - daysAgo * DAY_MS);
+  await tried("new-chase", 2);
+  await tried("old-chase", 3);
+
+  const options = { language: "en" as const, ttlMs: DAY_MS, nowMs: NOW };
+  assert.deepEqual(
+    selectCrawlTargets(index, db, { ...options, max: 2 }).map((item) => item.slug),
+    ["new-common", "old-chase"],
+  );
+  assert.deepEqual(
+    selectCrawlTargets(index, db, { ...options, max: 0 }).map((item) => item.slug),
+    ["new-common", "old-chase", "old-common", "new-chase"],
+  );
 });
 
 test("an interrupted crawl keeps finished cards and stops taking new ones", async () => {

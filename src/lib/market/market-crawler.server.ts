@@ -596,9 +596,11 @@ const CHASE_RARITIES = [
 ];
 
 /**
- * Prints due for a crawl. Chase cards and secret rares come first, newest sets
- * first, with English and Japanese interleaved, so a small daily run keeps the
- * same movers current and a larger one works outwards from them.
+ * Prints due for a crawl: first the ones whose slab lookup was cut short, then
+ * uncrawled prints alternating with the longest-unrefreshed ones, so every
+ * daily run both grows the catalog and keeps it current. Within the first two,
+ * chase cards and secret rares lead, newest sets first, with English and
+ * Japanese interleaved.
  */
 export function selectCrawlTargets(
   index: InstanceType<typeof Database>,
@@ -606,17 +608,17 @@ export function selectCrawlTargets(
   options: { language: "en" | "ja" | "all"; ttlMs: number; max: number; nowMs?: number },
 ): CrawlTarget[] {
   const cutoff = new Date((options.nowMs ?? Date.now()) - options.ttlMs).toISOString();
-  const recent = new Set(
+  const crawled = new Map(
     (
       db
-        .prepare(
-          // A card whose slab lookup was refused or failed is due again at once.
-          `SELECT slug FROM market_snapshots
-           WHERE status != 'error' AND attempted_at >= ?
-             AND COALESCE(psa_status, '') NOT IN ('blocked', 'error')`,
-        )
-        .all(cutoff) as Array<{ slug: string }>
-    ).map((row) => row.slug),
+        .prepare("SELECT slug, status, attempted_at, psa_status FROM market_snapshots")
+        .all() as Array<{
+        slug: string;
+        status: SnapshotStatus;
+        attempted_at: string;
+        psa_status: PsaCrawlStatus | null;
+      }>
+    ).map((row) => [row.slug, row]),
   );
   const rows = index
     .prepare(
@@ -639,19 +641,24 @@ export function selectCrawlTargets(
     )
     .iterate(...CHASE_RARITIES, options.language, options.language) as IterableIterator<IndexRow>;
 
-  const targets: CrawlTarget[] = [];
+  const waiting: CrawlTarget[] = [];
+  const unseen: CrawlTarget[] = [];
+  const stale: Array<{ target: CrawlTarget; attemptedAt: string }> = [];
   for (const row of rows) {
     const language = row.language_code as CrawlTarget["language"];
     const slug = canonicalSnapshotSlug(language, row.card_id);
+    const last = crawled.get(slug);
+    // A card whose slab lookup was refused or failed is due again at once.
+    const isWaiting = last?.psa_status === "blocked" || last?.psa_status === "error";
     if (
-      recent.has(slug) ||
+      (last && !isWaiting && last.status !== "error" && last.attempted_at >= cutoff) ||
       // Synthetic ids for pokemon-card.com records have no TCGdex counterpart.
       row.card_id.startsWith("official-") ||
       isPokemonTcgPocketPrint({ id: row.card_id, slug })
     ) {
       continue;
     }
-    targets.push({
+    const target: CrawlTarget = {
       slug,
       cardId: row.card_id,
       language,
@@ -663,12 +670,24 @@ export function selectCrawlTargets(
       supertype: row.supertype || null,
       imageUrl: row.image_url || null,
       releaseYear: row.release_year,
-    });
-    if (options.max > 0 && targets.length >= options.max) {
-      break;
+    };
+    if (isWaiting) {
+      waiting.push(target);
+    } else if (last) {
+      stale.push({ target, attemptedAt: last.attempted_at });
+    } else {
+      unseen.push(target);
     }
   }
-  return targets;
+
+  // Slab searches run out daily, so cards still owed one go first. The rest
+  // alternates, or a capped daily run would refresh the same top cards forever.
+  stale.sort((a, b) => a.attemptedAt.localeCompare(b.attemptedAt));
+  const targets = [...waiting];
+  for (let i = 0; i < Math.max(unseen.length, stale.length); i += 1) {
+    targets.push(...[unseen[i], stale[i]?.target].filter((target) => target !== undefined));
+  }
+  return options.max > 0 ? targets.slice(0, options.max) : targets;
 }
 
 /** Works through the queue, committing each card, so a stopped run resumes where it left off. */
