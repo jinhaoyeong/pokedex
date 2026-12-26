@@ -340,7 +340,7 @@ export async function syncJapaneseCatalog({ forMs }: { forMs: number }): Promise
       .where(eq(tcgplayerGroups.categoryId, 85));
     await matchAgain(
       groups
-        .filter(({ name, setId }) => filled.has(setId?.toLowerCase() ?? groupSetCode(name) ?? ""))
+        .filter(({ name, setId }) => filled.has((setId ?? groupSetCode(name) ?? "").toLowerCase()))
         .map(({ groupId }) => groupId),
     );
   }

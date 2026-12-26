@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, inArray, notLike } from "drizzle-orm";
+import { and, eq, ilike, inArray, notLike, or } from "drizzle-orm";
 
 import { withCacheDb } from "@/db/safe-db";
 import { cardsCatalog, pokemonSetsDict } from "@/db/schema";
@@ -11,6 +11,11 @@ import { overlaySnapshotPrices } from "@/lib/market/market-snapshot-overlay.serv
 import { canonicalSnapshotSlug, normalizePrintName } from "@/lib/market/market-snapshot";
 import { catalogSetIdCandidates } from "@/lib/market/tcgdex-set-ids";
 import { physicalCatalogCards, rowToCard } from "@/lib/pokemon-cards-index.server";
+import {
+  japaneseNamesFor,
+  loadJapaneseNames,
+  resolveJapanesePrintedNameToEnglishSync,
+} from "@/lib/pokemon-name-db.server";
 import { applySearchResultSort } from "@/lib/pokemon-tcg/market-enrichment";
 import { SEARCH_PAGE_SIZE } from "@/lib/search-constants";
 import type {
@@ -26,6 +31,8 @@ type SetRow = typeof pokemonSetsDict.$inferSelect;
 
 const READ_TIMEOUT_MS = 2_000;
 const MIN_PICTURED = 0.5;
+/** More cards than this answer to a word such as "ex", which is no name. */
+const MAX_NAMED = 900;
 
 /**
  * The rows of one whole set, or null when we do not hold every card of it, or
@@ -166,6 +173,11 @@ export async function browseCatalogSet({
     return null;
   }
 
+  return pricedPage(cards, page, sort);
+}
+
+/** Every card is priced and sorted before one page is cut out, so the order is right across pages. */
+async function pricedPage(cards: TcgCard[], page: number, sort: SearchSortOption): Promise<LiveSearchResponse> {
   const listed = expandSearchResultEditions(
     cards.map((card) => ({
       card: ensureFirstEditionSearchMarkets(card),
@@ -186,4 +198,124 @@ export async function browseCatalogSet({
     pageSize: SEARCH_PAGE_SIZE,
     hasNextPage: current * SEARCH_PAGE_SIZE < sorted.length,
   };
+}
+
+/** The words of a search that a card's name or number has to contain. */
+const searchWords = (value: string) =>
+  value
+    .normalize("NFKD")
+    // Accents only: taking apart ガ for good would make it カ.
+    .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}/]+/u)
+    .filter(Boolean);
+
+/** How well a card answers a search by name: 2 for whole words, 1 for the start of words, 0 for not at all. */
+export function nameMatch(
+  card: Pick<TcgCard, "name" | "englishName" | "localizedName" | "collectorNumber">,
+  query: string,
+): 0 | 1 | 2 {
+  const number = (value: string) => value.split("/")[0].replace(/^0+(?=\d)/, "").toLowerCase();
+  const names = searchWords([card.englishName, card.name, card.localizedName].join(" "));
+  const wanted = searchWords(query).filter(
+    (word) => !(/\d/.test(word) && number(word) === number(card.collectorNumber)),
+  );
+  if (wanted.every((word) => names.includes(word))) {
+    return 2;
+  }
+  // Japanese is written without spaces, so there a word can be anywhere in the name.
+  return wanted.every((word) =>
+    names.some((name) => name.startsWith(word) || (!/^[a-z\d]/.test(word) && name.includes(word))),
+  )
+    ? 1
+    : 0;
+}
+
+/**
+ * Cards of any set by name, from our own database. The live catalogs answer
+ * slowly or without card numbers, and a card without its number has no price.
+ * Null when nothing answers to the name, which leaves it to them.
+ */
+export async function searchCatalogByName({
+  query: asked,
+  page,
+  language,
+  sort,
+}: {
+  query: string;
+  page: number;
+  language: CardLanguageFilter;
+  sort: SearchSortOption;
+}): Promise<LiveSearchResponse | null> {
+  const hasNames = (language === "ja" || language === "all") && (await loadJapaneseNames());
+  // Every Japanese card has an English name here, and only that one has spaces between its words.
+  const query = hasNames
+    ? asked.replace(/[^\s\d]*[\u3040-\u30ff\u4e00-\u9fff][^\s\d]*/g, (word) =>
+        resolveJapanesePrintedNameToEnglishSync(word) ?? word)
+    : asked;
+  const words = searchWords(query).filter((word) => !/\d/.test(word));
+  if (!words.some((word) => word.length > 1)) {
+    return null;
+  }
+  const japanese = hasNames ? japaneseNamesFor(words.join(" ")) : { species: [], printed: [] };
+  const rows = await withCacheDb(
+    (db) =>
+      db
+        .select({ card: cardsCatalog, set: pokemonSetsDict })
+        .from(cardsCatalog)
+        .leftJoin(
+          pokemonSetsDict,
+          and(
+            eq(pokemonSetsDict.setId, cardsCatalog.setId),
+            eq(pokemonSetsDict.languageCode, cardsCatalog.languageCode),
+          ),
+        )
+        .where(
+          and(
+            notLike(cardsCatalog.cardId, "official-%"),
+            ...(language === "all" ? [] : [eq(cardsCatalog.languageCode, language)]),
+            or(
+              and(...words.map((word) => ilike(cardsCatalog.name, `%${word}%`))),
+              and(...words.map((word) => ilike(cardsCatalog.englishName, `%${word}%`))),
+              ...japanese.species.map((name) => ilike(cardsCatalog.name, `%${name}%`)),
+              ...(japanese.printed.length ? [inArray(cardsCatalog.name, japanese.printed)] : []),
+            ),
+          ),
+        )
+        .limit(MAX_NAMED + 1),
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+  if (!rows?.length || rows.length > MAX_NAMED) {
+    return null;
+  }
+
+  // One card can be filed under two names of its set, and once more when somebody opened it.
+  const unique = new Map<string, (typeof rows)[number]>();
+  for (const row of rows.sort((left, right) => Number(Boolean(left.card.cardJson)) - Number(Boolean(right.card.cardJson)))) {
+    const setIds = catalogSetIdCandidates(row.card.setId);
+    const rank = (setId: string) => setIds.indexOf(setId);
+    const number = row.card.cardId.replace(/^.*-0*(?=[^-]+$)/, "");
+    const key = `${row.card.languageCode}:${setIds[0]}:${number}`.toLowerCase();
+    const kept = unique.get(key);
+    if (!kept || rank(row.card.setId) <= rank(kept.card.setId)) {
+      unique.set(key, row);
+    }
+  }
+  const found = physicalCatalogCards(
+    [...unique.values()].map(({ card, set }) => withEnglishName(toCard(card, set ?? undefined))),
+  )
+    .map((card) => ({ card, match: nameMatch(card, query) }))
+    .filter(({ match }) => match > 0);
+  // "mew" is about Mew. Mewtwo only answers when no card has the whole word.
+  const best = Math.max(0, ...found.map(({ match }) => match));
+  const cards = found
+    .filter(({ match }) => match === best)
+    .map(({ card }) => card)
+    .sort(
+      (left, right) =>
+        (right.setReleaseDate ?? "").localeCompare(left.setReleaseDate ?? "") ||
+        compareNumbers(left.collectorNumber, right.collectorNumber),
+    );
+  return cards.length ? pricedPage(cards, page, sort) : null;
 }

@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { CardDetailLoader } from "@/components/card/card-detail-loader";
 import { CardDetailSkeleton } from "@/components/card/card-detail-skeleton";
 import { getCardCatalogCached } from "@/lib/card-catalog";
+import { cardSlugFromParam } from "@/lib/card-slug-param";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
 import { startStoredRead, withStoredMarket } from "@/lib/market/stored-card-market.server";
 import type { TcgCard } from "@/types/pokemon";
@@ -21,7 +22,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const slug = cardSlugFromParam((await params).slug);
 
   return {
     title: titleFromSlug(slug),
@@ -69,7 +70,7 @@ export default async function CardDetailPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { slug } = await params;
+  const slug = cardSlugFromParam((await params).slug);
 
   return (
     <Suspense fallback={<CardDetailSkeleton />}>

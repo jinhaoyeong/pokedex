@@ -253,9 +253,12 @@ export function matchTcgplayerGroup(
   return Object.keys(matched).length ? { setId, products: matched } : null;
 }
 
-/** The set code in front of a Japanese group's name: "S6a: Eevee Heroes" is set `s6a`. */
+/** The set code in front of a Japanese group's name: "S6a: Eevee Heroes" is set `S6a`. */
 export function groupSetCode(name: string) {
-  return name.match(/^([A-Za-z0-9.+-]+)\s*:/)?.[1].toLowerCase() ?? null;
+  const code =
+    name.match(/^([A-Za-z0-9.+-]+)\s*:/)?.[1] ?? name.match(/^([A-Za-z]+-P) Promotional/)?.[1];
+  // Printed with a small letter, filed with a capital one.
+  return code?.replace(/^(?:sm|s|m)(?=[A-Z\d])/, (letters) => letters.toUpperCase()) ?? null;
 }
 
 /** The set's name without its code or punctuation, to compare with our own name for it. */

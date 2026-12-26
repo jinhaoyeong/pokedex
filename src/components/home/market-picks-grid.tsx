@@ -6,21 +6,15 @@ import { ClientPrice } from "@/components/client-price";
 import { ListCardImage } from "@/components/card/list-card-image";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { WeekChange } from "@/components/week-change";
-import { useHomeLiveCards } from "@/hooks/use-home-live-cards";
+import { useLivePicks } from "@/hooks/use-live-picks";
 import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
 import { getHeadlineMarketPriceUsd } from "@/lib/localized-set-market";
 import { TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
 import type { TcgCard } from "@/types/pokemon";
 
-export function MarketPicksGrid({
-  initialCards,
-}: {
-  initialCards: TcgCard[];
-  source?: "live" | "static";
-}) {
-  const live = useHomeLiveCards();
-  const cards = (live.picks ?? initialCards).slice(0, TODAYS_PICKS_LIMIT);
+export function MarketPicksGrid({ initialCards }: { initialCards: TcgCard[] }) {
+  const cards = (useLivePicks() ?? initialCards).slice(0, TODAYS_PICKS_LIMIT);
 
   return (
     <div className="grid gap-4 sm:grid-cols-3 sm:gap-5">

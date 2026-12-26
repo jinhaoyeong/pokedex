@@ -2,7 +2,6 @@ import { cache } from "react";
 
 import { fetchLiveCardBySlug, searchLiveCards } from "@/lib/pokemon-tcg-api";
 import {
-  HERO_FAN_SIZE,
   HOME_LIVE_POOL_LIMIT,
   MARKET_PICKS_LIMIT,
   TODAYS_PICKS_LIMIT,
@@ -19,8 +18,8 @@ import type { TcgCard } from "@/types/pokemon";
 
 export { getStaticMarketPool, getStaticTrendingSearchResponse } from "@/lib/static-trending";
 
-export { HERO_FAN_SIZE, MARKET_PICKS_LIMIT, TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
-export { selectTodaysPicks, shuffleMarqueeCards } from "@/lib/todays-picks";
+export { MARKET_PICKS_LIMIT, TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
+export { selectTodaysPicks } from "@/lib/todays-picks";
 
 /** Fixed hero lineup: recognizable chase cards with stable layout order. */
 const CURATED_PREVIEW_SLUGS = ["sv8pt5-179", "sv3pt5-183", "sv8pt5-60"];
@@ -42,8 +41,6 @@ export type TodaysPicksResult = {
 };
 
 export type HomeLivePreview = {
-  pool: TcgCard[];
-  hero: TcgCard[];
   picks: TcgCard[];
   source: "live" | "static";
 };
@@ -111,12 +108,8 @@ export const getMarketPickPool = cache(async (): Promise<TcgCard[]> => {
 });
 
 function buildHomePreview(pool: TcgCard[], source: "live" | "static"): HomeLivePreview {
-  const slim = pool.map(slimHomePreviewCard);
-
   return {
-    pool: slim,
-    hero: slim.slice(0, HERO_FAN_SIZE),
-    picks: selectTodaysPicks(slim, TODAYS_PICKS_LIMIT),
+    picks: selectTodaysPicks(pool, TODAYS_PICKS_LIMIT).map(slimHomePreviewCard),
     source,
   };
 }
@@ -143,8 +136,8 @@ async function fetchLiveHomePool(): Promise<TcgCard[]> {
 }
 
 /**
- * One live chase-catalog read for the homepage. Hero, marquee, and today's
- * picks all derive from this pool so we never fan out extra market fetches.
+ * One live chase-catalog read for today's picks, the only part of the homepage
+ * that follows the market. The fan and the ring are fixed in `home-cards.ts`.
  */
 export const getLiveHomePreview = cache(async (): Promise<HomeLivePreview> => {
   const staticPreview = buildHomePreview(
@@ -154,7 +147,7 @@ export const getLiveHomePreview = cache(async (): Promise<HomeLivePreview> => {
 
   try {
     const livePool = await fetchLiveHomePool();
-    if (livePool.length >= HERO_FAN_SIZE) {
+    if (livePool.length >= TODAYS_PICKS_LIMIT) {
       return buildHomePreview(livePool, "live");
     }
   } catch {

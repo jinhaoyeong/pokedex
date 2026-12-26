@@ -1,4 +1,4 @@
-import { fetchCollectrFallbackPrice } from "@/lib/price/collectr-fallback";
+import { collectrEnabled, fetchCollectrFallbackPrice } from "@/lib/price/collectr-fallback";
 
 import type { PriceProvider, PriceQuery, ProviderPriceResult } from "../types";
 
@@ -7,7 +7,7 @@ export const collectrProvider: PriceProvider = {
   label: "Collectr catalog",
   scrapes: false,
   isConfigured() {
-    return process.env.COLLECTR_FALLBACK_ENABLED !== "false";
+    return collectrEnabled();
   },
   async fetchPrice(query: PriceQuery, signal?: AbortSignal): Promise<ProviderPriceResult | null> {
     return fetchCollectrFallbackPrice(query, signal);

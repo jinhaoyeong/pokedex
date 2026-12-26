@@ -97,7 +97,7 @@ import {
 } from "@/lib/search-landing-fallback";
 import { withEnglishName } from "@/lib/english-card-name.server";
 import { getStaticTrendingSearchResponse } from "@/lib/static-trending";
-import { browseCatalogSet } from "@/lib/catalog-set-browse.server";
+import { browseCatalogSet, searchCatalogByName } from "@/lib/catalog-set-browse.server";
 import { hasRealPrice } from "@/lib/market/stored-price";
 import {
   getSnapshotTrendingResponse,
@@ -2356,7 +2356,7 @@ const SET_SORT_GUIDE_BUDGET_MS = 3_000;
 const SET_SORT_GUIDE_CARD_TIMEOUT_MS = 800;
 const SET_SORT_GUIDE_RARITY_PATTERN =
   /special illustration|illustration rare|hyper rare|secret rare|art rare|ultra rare|double rare|triple rare|mega attack/i;
-const SEARCH_CACHE_KEY_VERSION = "v73";
+const SEARCH_CACHE_KEY_VERSION = "v74";
 
 const setPriceSortCache = new Map<
   string,
@@ -9015,6 +9015,12 @@ export async function searchLiveCards(
 
   if (setFilter?.trim()) {
     const stored = await browseCatalogSet({ query, setFilter, page, language, sort });
+    if (stored) {
+      return stored;
+    }
+  } else if (query.trim() && (language === "ja" || ((language === "all" || language === "en") && sort !== "relevance"))) {
+    // Sorting needs every card that matches, and Japanese ones their numbers. Only our own catalog has both.
+    const stored = await searchCatalogByName({ query, page, language, sort });
     if (stored) {
       return stored;
     }

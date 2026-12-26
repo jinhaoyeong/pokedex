@@ -1,6 +1,7 @@
 import "server-only";
 
 import { buildMarketCardIdentity } from "@/lib/market/card-identity";
+import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import {
   isHostCircuitOpen,
   recordHostFailure,
@@ -598,11 +599,16 @@ export function collectrMatchDebug(query: PriceQuery, payload: CollectrCatalogRe
   };
 }
 
+/** Collectr's terms could not be read, so it is only asked when first-party mode is switched off. */
+export function collectrEnabled() {
+  return !firstPartyMarketOnly() && process.env.COLLECTR_FALLBACK_ENABLED !== "false";
+}
+
 export async function fetchCollectrFallbackPrice(
   query: PriceQuery,
   signal?: AbortSignal,
 ): Promise<ProviderPriceResult | null> {
-  if (process.env.COLLECTR_FALLBACK_ENABLED === "false") {
+  if (!collectrEnabled()) {
     return null;
   }
 

@@ -19,6 +19,8 @@ type ScrollDrivenOptions = {
    * live scroll position instead of snapping. 0 (default) applies immediately.
    */
   smoothMs?: number;
+  /** A CSS condition, such as scroll timelines, under which the stylesheet does this instead. */
+  unlessSupports?: string;
 };
 
 function readPageScrollY() {
@@ -59,13 +61,17 @@ export function useScrollDrivenTransform<T extends HTMLElement>(
     applyRef.current = apply;
   }, [apply]);
   const smoothMs = options?.smoothMs ?? 0;
+  const unlessSupports = options?.unlessSupports;
 
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof window === "undefined") {
       return;
     }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      (unlessSupports && CSS.supports(unlessSupports))
+    ) {
       return;
     }
 
@@ -130,7 +136,7 @@ export function useScrollDrivenTransform<T extends HTMLElement>(
       window.removeEventListener("resize", kick);
       appScrollRoot?.removeEventListener("scroll", kick);
     };
-  }, [smoothMs]);
+  }, [smoothMs, unlessSupports]);
 
   return ref;
 }

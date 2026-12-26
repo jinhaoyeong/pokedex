@@ -1,24 +1,18 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 
 import { HoloTilt } from "@/components/fx/holo-tilt";
-import { useHomeLiveCards } from "@/hooks/use-home-live-cards";
-import { stashCardForNavigation } from "@/lib/client-catalog-cache";
-import { listCardImageDisplaySrc } from "@/lib/list-card-image";
-import type { TcgCard } from "@/types/pokemon";
+import { HomeCardArt } from "@/components/home/home-card-art";
+import type { HomeCard } from "@/data/home-cards";
 
 /**
  * The hero centrepiece — a wide, cinematic fan of holographic cards that plays
  * the role of the reference site's full-width hero image. Cards tilt under the
  * cursor and sit on a soft glowing platform.
  */
-export function HeroShowcase({ initialCards }: { initialCards: TcgCard[] }) {
-  const live = useHomeLiveCards();
-  const isLive = Boolean(live.hero?.length);
-  const cards = (live.hero ?? initialCards).slice(0, 5);
+export function HeroShowcase({ cards }: { cards: HomeCard[] }) {
   const [touchActiveIndex, setTouchActiveIndex] = useState<number | null>(null);
   const lastPointerTypeRef = useRef<PointerEvent<HTMLAnchorElement>["pointerType"] | "unknown">(
     "unknown",
@@ -45,21 +39,14 @@ export function HeroShowcase({ initialCards }: { initialCards: TcgCard[] }) {
     lastPointerTypeRef.current = event.pointerType;
   };
 
-  const handleCardClick = (
-    event: MouseEvent<HTMLAnchorElement>,
-    card: TcgCard,
-    index: number,
-  ) => {
+  const handleCardClick = (event: MouseEvent<HTMLAnchorElement>, index: number) => {
     const isTouchLike =
       lastPointerTypeRef.current === "touch" || lastPointerTypeRef.current === "pen";
 
     if (isTouchLike && touchActiveIndex !== index) {
       event.preventDefault();
       setTouchActiveIndex(index);
-      return;
     }
-
-    stashCardForNavigation(card);
   };
 
   return (
@@ -68,33 +55,23 @@ export function HeroShowcase({ initialCards }: { initialCards: TcgCard[] }) {
       <div className={`showcase-stage ${touchActiveIndex !== null ? "is-touch-open" : ""}`}>
         {cards.map((card, index) => (
           <Link
-            key={`${card.slug}__${index}`}
+            key={card.slug}
             href={`/cards/${card.slug}`}
             onPointerDown={handleCardPointerDown}
-            onClick={(event) => handleCardClick(event, card, index)}
+            onClick={(event) => handleCardClick(event, index)}
             className={`showcase-card showcase-card-${startSlot + index + 1} ${
               touchActiveIndex === index ? "is-touch-active" : ""
             }`}
-            aria-label={card.name}
+            aria-label={`${card.name}, ${card.set}`}
           >
-            {/* Ambient aura sampled straight from the card art — a blurred copy
-               behind the card that glows in the artwork's own colour (violet for
-               Mewtwo, ember-red for Charizard) and brightens on hover. */}
+            {/* A light in the artwork's own colour that brightens on hover. */}
             <span
               className="showcase-card-aura"
               aria-hidden="true"
-              style={{ backgroundImage: `url(${listCardImageDisplaySrc(card.image)})` }}
+              style={{ "--glow": card.glow } as CSSProperties}
             />
             <HoloTilt className="showcase-card-inner" max={22}>
-              <Image
-                src={listCardImageDisplaySrc(card.image)}
-                alt={card.name}
-                fill
-                sizes="(max-width: 640px) 34vw, (max-width: 768px) 40vw, 240px"
-                priority={index === 0 && !isLive}
-                unoptimized
-                className="object-contain"
-              />
+              <HomeCardArt card={card} alt={card.name} sizes="192px" priority />
               {/* Fine holographic weave — a micro-dot + parallel-line pattern
                  that surfaces on hover and tracks the cursor, mimicking a real
                  foil card catching the light. */}

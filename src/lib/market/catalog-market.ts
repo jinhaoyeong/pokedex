@@ -14,7 +14,17 @@ type FinishHistory = { usd: number; past?: Array<[day: string, usd: number]> };
 
 export type CatalogPrices = Partial<Record<CardFinishId, FinishHistory>>;
 
-export type CatalogPrice = { productId: number; prices: CatalogPrices; asOf: string };
+export type CatalogPrice = {
+  productId: number;
+  prices: CatalogPrices;
+  asOf: string;
+  /** A Japanese card TCGplayer only sells as 1st Edition, which is then the one its page shows. */
+  isOnlyFirstEdition?: boolean;
+};
+
+export const isOnlyFirstEdition = (prices: CatalogPrices) =>
+  Object.keys(prices).length > 0 &&
+  Object.keys(prices).every((finish) => finish.startsWith("firstEdition"));
 
 /** Long enough to find a price about a week old even after a few missed days. */
 const HISTORY_DAYS = 10;
@@ -46,6 +56,8 @@ export function withCatalogHistory(
 const SAME_PRINT: Partial<Record<CardFinishId, CardFinishId>> = {
   holofoil: "unlimitedHolofoil",
   unlimitedHolofoil: "holofoil",
+  // TCGplayer's plain "1st Edition" is stored under this one name.
+  firstEditionNormal: "firstEditionHolofoil",
 };
 
 function priceOf(prices: CatalogPrices, finish: CardFinishId) {
@@ -55,6 +67,16 @@ function priceOf(prices: CatalogPrices, finish: CardFinishId) {
 
 type FinishFacts = Pick<TcgCard, "finish" | "rarity" | "name" | "marketPriceUsd"> &
   Partial<Pick<TcgCard, "sources" | "priceConsensus" | "gradedPrices">>;
+
+/** Null unless 1st Edition is all there is and the card has no price of another finish yet. */
+function firstEditionFinish(price: CatalogPrice | undefined, card: FinishFacts): CardFinishId | null {
+  if (!price?.isOnlyFirstEdition || hasRealPrice(card)) {
+    return null;
+  }
+  return /common|rare/i.test(card.rarity)
+    ? standardFinishesForRarity(`1st Edition ${card.rarity}`, card.name)[0]
+    : "firstEditionHolofoil";
+}
 
 /** The finish on the page, or the one the card is usually sold in when the page does not know. */
 function pickFinish(prices: CatalogPrices, card: FinishFacts) {
@@ -77,6 +99,10 @@ function pickFinish(prices: CatalogPrices, card: FinishFacts) {
  * that is only sold as an ordinary card is an ordinary card.
  */
 export function withSoldFinish(card: TcgCard, price: CatalogPrice | undefined): TcgCard {
+  const firstEdition = firstEditionFinish(price, card);
+  if (firstEdition) {
+    return { ...card, finish: firstEdition };
+  }
   const isGuess = card.finish === "holofoil" && !hasRealPrice(card);
   return isGuess && price?.prices.normal && !priceOf(price.prices, "holofoil")
     ? { ...card, finish: "normal" }
@@ -92,7 +118,7 @@ export function marketFromCatalogPrice(
   if (!price || !isFreshTimestamp(price.asOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)) {
     return null;
   }
-  const finish = pickFinish(price.prices, card);
+  const finish = firstEditionFinish(price, card) ?? pickFinish(price.prices, card);
   const found = finish && priceOf(price.prices, finish);
   if (!found) {
     return null;

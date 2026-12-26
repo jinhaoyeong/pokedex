@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { needsCatalogFactHydration } from "@/lib/card-catalog-facts";
 import { getCardCatalogCached } from "@/lib/card-catalog";
+import { cardSlugFromParam } from "@/lib/card-slug-param";
 import { lookupBundledCardBySlug } from "@/lib/bundled-cards";
 import { getCardBySlug } from "@/lib/cards";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
@@ -27,7 +28,7 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
-  const { slug } = await context.params;
+  const slug = cardSlugFromParam((await context.params).slug);
   // v3 prevents a previously cached, incomplete Japanese browse/index card
   // from masking the strict official-detail identity handoff below.
   const memoKey = `card:v8:${slug}`;

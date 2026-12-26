@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
+import { isOnlyFirstEdition, marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
 import { buildPriceComparison, comparableGrades, marketplaceQuotes } from "../src/lib/market/price-comparison";
 import {
   cardsOfTcgplayerGroup,
@@ -90,6 +90,22 @@ test("an old set's unlimited holo is the catalog's holo, and never its 1st Editi
   assert.deepEqual(priced("holofoil"), ["holofoil", 40]);
   assert.deepEqual(priced("firstEditionHolofoil"), ["firstEditionHolofoil", 150]);
   assert.equal(priced("reverseHolofoil"), null);
+});
+
+test("a Japanese card only sold as 1st Edition shows that price, and an English one never does", () => {
+  const prices = { firstEditionHolofoil: { usd: 80 } };
+  assert.equal(isOnlyFirstEdition(prices), true);
+  assert.equal(isOnlyFirstEdition({ ...prices, normal: { usd: 2 } }), false);
+  const priced = (rarity: string, japanese: boolean) => {
+    const card = { finish: "holofoil" as const, rarity, name: "Dialga", marketPriceUsd: 0 };
+    const market = marketFromCatalogPrice(
+      { productId: 1, prices, asOf: today, isOnlyFirstEdition: japanese }, card, NOW);
+    return market && [market.finish, market.priceUsd];
+  };
+  assert.deepEqual(priced("Holo Rare", true), ["firstEditionHolofoil", 80]);
+  assert.deepEqual(priced("Common", true), ["firstEditionNormal", 80]);
+  assert.deepEqual(priced("", true), ["firstEditionHolofoil", 80]);
+  assert.equal(priced("Holo Rare", false), null);
 });
 
 const product = (productId: number, name: string, number: string): TcgplayerProduct =>
@@ -181,7 +197,8 @@ test("a set no catalog lists is read from its own TCGplayer group", () => {
     "boxes, other foils and numbers sold as two cards are left out",
   );
   assert.equal(cards[0].picture, "https://tcgplayer-cdn.tcgplayer.com/product/2_in_1000x1000.jpg");
-  assert.equal(groupSetCode("S6a: Eevee Heroes"), "s6a");
+  assert.equal(groupSetCode("s6a: Eevee Heroes"), "S6a");
+  assert.equal(groupSetCode("BW-P Promotional cards"), "BW-P");
   assert.equal(groupSetCode("World Champions Pack"), null);
 });
 

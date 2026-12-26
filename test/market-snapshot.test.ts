@@ -210,6 +210,7 @@ test("a TCGdex link finds the card under the id the catalog stores it by", () =>
   finds("sv10.5w-001", "rsv10pt5-1");
   assert.equal(catalogSlugCandidates("swsh7-215")[0], "swsh7-215");
   assert.deepEqual(catalogSlugCandidates("ja--SV8a-205"), ["ja--SV8a-205"]);
+  finds("ja--SM5p-054", "ja--SM5+-054");
 });
 
 test("a real price is shown even where the catalog had only guessed one", () => {

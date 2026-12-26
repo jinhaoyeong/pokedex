@@ -4,7 +4,7 @@ import { inArray } from "drizzle-orm";
 
 import { withCacheDb } from "@/db/safe-db";
 import { catalogPrices } from "@/db/schema";
-import type { CatalogPrice } from "@/lib/market/catalog-market";
+import { isOnlyFirstEdition, type CatalogPrice } from "@/lib/market/catalog-market";
 import { catalogSlugCandidates } from "@/lib/market/tcgdex-set-ids";
 
 /**
@@ -37,7 +37,19 @@ export async function loadCatalogPrices(
         ?.flatMap((candidate) => bySlug.get(candidate) ?? [])
         .sort((left, right) => right.asOf.getTime() - left.asOf.getTime())[0];
       return row
-        ? [[slug, { productId: row.productId, prices: row.prices, asOf: row.asOf.toISOString() }]]
+        ? [
+            [
+              slug,
+              {
+                productId: row.productId,
+                prices: row.prices,
+                asOf: row.asOf.toISOString(),
+                // English sets sell an Unlimited print beside it, at quite another price.
+                isOnlyFirstEdition:
+                  slug.startsWith("ja--") && !slug.endsWith("-unlimited") && isOnlyFirstEdition(row.prices),
+              },
+            ],
+          ]
         : [];
     }),
   );

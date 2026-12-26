@@ -46,8 +46,3 @@ export function selectTodaysPicks(pool: TcgCard[], count = TODAYS_PICKS_LIMIT): 
   const chaseTier = pool.slice(0, Math.max(count, Math.min(pool.length, TODAYS_PICKS_CHASE_TIER)));
   return seededShuffle(chaseTier, getDaySeed()).slice(0, count);
 }
-
-/** Marquee imagery: a shuffled run of the same pool, no duplicate visible prints. */
-export function shuffleMarqueeCards(pool: TcgCard[]): TcgCard[] {
-  return seededShuffle(pool, Math.floor(Math.random() * 0xffffffff));
-}

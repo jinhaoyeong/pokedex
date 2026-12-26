@@ -7,12 +7,9 @@ import { HeroScene } from "@/components/home/hero-scene";
 import { HeroShowcase } from "@/components/home/hero-showcase";
 import { MarketPicksGrid } from "@/components/home/market-picks-grid";
 import { SiteFooter } from "@/components/site-footer";
-import { HomeLivePreviewProvider } from "@/hooks/use-home-live-cards";
-import {
-  getStaticMarketPool,
-  shuffleMarqueeCards,
-} from "@/lib/preview-cards";
-import { HERO_FAN_SIZE, TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
+import { HOME_FAN, HOME_RING } from "@/data/home-cards";
+import { getStaticMarketPool } from "@/lib/preview-cards";
+import { TODAYS_PICKS_LIMIT } from "@/lib/preview-constants";
 import { selectTodaysPicks } from "@/lib/todays-picks";
 
 export const dynamic = "force-dynamic";
@@ -49,18 +46,12 @@ const stats = [
 ] as const;
 
 export default function Home() {
-  // Hero/marquee paint from the bundled pool immediately. One shared live
-  // chase catalog then swaps the fan, ring, and today's picks without a
-  // second market round-trip.
-  const marketPool = getStaticMarketPool();
-  const heroCards = marketPool.slice(0, HERO_FAN_SIZE);
-  const marqueeCards = shuffleMarqueeCards(marketPool);
-  const staticPicks = selectTodaysPicks(marketPool, TODAYS_PICKS_LIMIT);
+  // The fan and the ring are a fixed line-up. Only today's picks follow the market.
+  const staticPicks = selectTodaysPicks(getStaticMarketPool(), TODAYS_PICKS_LIMIT);
 
   return (
     <>
       <main className="app-main home-main app-frame flex min-h-screen w-full flex-col">
-        <HomeLivePreviewProvider>
         {/* HERO — centered, with a full-width visual beneath. HeroScene makes the
             whole block recede (shrink + drift up) as you scroll. */}
         <section className="hero hero--centered">
@@ -90,18 +81,19 @@ export default function Home() {
             </div>
 
             <Reveal variant="fade" className="hero-visual">
-              <HeroShowcase initialCards={heroCards} />
+              <HeroShowcase cards={HOME_FAN} />
             </Reveal>
           </HeroScene>
         </section>
 
         {/* MOVING IMAGERY — sits below the fold on desktop; its own scroll-linked
             unroll (in CardMarquee) reveals it, so no Reveal wrapper here. */}
-        <CardMarquee cards={marqueeCards} />
+        <CardMarquee cards={HOME_RING} />
 
         {/* CAPABILITIES */}
-        <Reveal>
-          <section className="band">
+        {/* Each row reveals itself, so nothing around the rows may fade as well. */}
+        <section className="band">
+          <Reveal>
             <div className="band-head">
               <span className="eyebrow">
                 <span className="eyebrow-dot" aria-hidden="true" />
@@ -113,6 +105,7 @@ export default function Home() {
                 without the noise of a marketplace.
               </p>
             </div>
+          </Reveal>
             {/* Editorial index (nor.ma-style): full-width rows under hairline
                 dividers — mono index, oversized title, quiet description, and
                 an arrowed CTA. No boxes, no icon chips; type reads as design. */}
@@ -133,8 +126,7 @@ export default function Home() {
                 </Reveal>
               ))}
             </div>
-          </section>
-        </Reveal>
+        </section>
 
         {/* PROOF */}
         <Reveal>
@@ -164,7 +156,7 @@ export default function Home() {
                 <span aria-hidden className="link-arrow">→</span>
               </Link>
             </div>
-            <MarketPicksGrid initialCards={staticPicks} source="static" />
+            <MarketPicksGrid initialCards={staticPicks} />
           </section>
         </Reveal>
 
@@ -195,7 +187,6 @@ export default function Home() {
             </div>
           </section>
         </Reveal>
-        </HomeLivePreviewProvider>
       </main>
 
       <SiteFooter />

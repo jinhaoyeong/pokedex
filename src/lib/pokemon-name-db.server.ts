@@ -378,6 +378,25 @@ export function speciesInEnglishTitle(englishTitle: string): string | null {
  * JP→EN name resolve that never waits on Postgres, for search tiles. Without the
  * local names file it knows only what `loadJapaneseNames` has read.
  */
+/**
+ * What Japanese cards print for an English name being searched. Pokemon can be
+ * part of a longer printed name, the other cards are listed whole. Await
+ * `loadJapaneseNames` first.
+ */
+export function japaneseNamesFor(query: string): { species: string[]; printed: string[] } {
+  const words = query.toLowerCase().split(/\s+/).filter((word) => /^[a-z]{3}/.test(word));
+  const startsAWord = (name: string) =>
+    words.some((word) => ` ${name.toLowerCase()}`.includes(` ${word}`));
+  return {
+    species: loadSpeciesNames()
+      .filter(({ english }) => startsAWord(english))
+      .map(({ japanese }) => japanese),
+    printed: Object.entries(printedNames as Record<string, string>)
+      .filter(([, english]) => startsAWord(english))
+      .map(([japanese]) => japanese),
+  };
+}
+
 export function resolveJapanesePrintedNameToEnglishSync(jpName: string): string | undefined {
   const trimmed = jpName.trim();
   if (!trimmed) {

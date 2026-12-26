@@ -10,8 +10,8 @@ import { clamp01, useScrollDrivenTransform } from "@/hooks/use-scroll-progress";
  * unrolls into the flat slider (see card-marquee.tsx), the hero SIMULTANEOUSLY
  * scales down and translates UPWARD out of the way. Both sides complete over
  * the same ~60% of a viewport of scrolling, so the two moves read as one
- * synchronized handoff. Driven imperatively off window scroll (see
- * useScrollDrivenTransform) — no per-frame React renders, GPU transforms only.
+ * synchronized handoff. The stylesheet moves it (`hero-recede`), in step with the
+ * scroll itself. The script below only does so in browsers without that.
  */
 export function HeroScene({ children }: { children: ReactNode }) {
   const ref = useScrollDrivenTransform<HTMLDivElement>((el, { scrollY, viewportH }) => {
@@ -26,7 +26,7 @@ export function HeroScene({ children }: { children: ReactNode }) {
     const opacity = 1 - p * 0.55; // soften to 0.45 — recedes without vanishing
     el.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
     el.style.opacity = opacity.toFixed(3);
-  }, { smoothMs: 0 });
+  }, { unlessSupports: "animation-timeline: scroll()" });
 
   return (
     <div ref={ref} className="hero-scene">

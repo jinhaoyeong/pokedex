@@ -7,22 +7,14 @@ import {
   useEffect,
   useMemo,
   useRef,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import { PremiumHoloCard } from "@/components/fx/premium-holo-card";
+import { HomeCardArt } from "@/components/home/home-card-art";
+import type { HomeCard } from "@/data/home-cards";
 import { clamp01 } from "@/hooks/use-scroll-progress";
-import { useHomeLiveCards } from "@/hooks/use-home-live-cards";
 import { getAppScrollRoot, isMobileAppShell } from "@/lib/app-scroll";
-import {
-  releaseSmoothPageScroll,
-  retainSmoothPageScroll,
-  smoothScrollBy,
-  wheelDeltaPixels,
-} from "@/lib/smooth-page-scroll";
-import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
-import { stashCardForNavigation } from "@/lib/client-catalog-cache";
-import type { TcgCard } from "@/types/pokemon";
 
 /* ═══════════════════════════════════════════════════════════════════════════
    1 · THE 3D RING — CORE GEOMETRY CONSTANTS
@@ -97,12 +89,10 @@ const RESUME_DELAY_TOUCH = 700;
 // Auto-slide crawl (px per millisecond) — slow enough to read cards, not spin.
 const DRIFT_PX_PER_MS = 0.038;
 const DRIFT_PX_PER_MS_MOBILE = 0.042;
-// Ease the unroll toward the live (UNCLAMPED) scroll target. Must be long
-// enough that reversing from well past flat eats the overshoot before the
-// ring starts wrapping again — clamping first is what made scroll-up jerk.
-// Touch scroll is already continuous, so phones use a much shorter constant
-// or the pose lags the finger and the strip visibly bounces up/down.
-const PROGRESS_SMOOTH_MS = 160;
+// Ease the unroll toward the live scroll target, only enough to round off a
+// wheel notch: the hero above follows the scroll at once, and a ring that lags
+// behind it looks out of step. Phones scroll continuously and need less.
+const PROGRESS_SMOOTH_MS = 70;
 const PROGRESS_SMOOTH_MS_MOBILE = 36;
 // Desktop stage position inside the scroller's clip padding. The progressive
 // start→end rise centres the flat row without crowding the hero during entry.
@@ -116,9 +106,8 @@ const MOMENTUM_MIN_VELOCITY = 0.05;
 const MOMENTUM_STOP_VELOCITY = 0.012;
 // Closer to 1 = longer native-like coast after a mouse fling.
 const MOMENTUM_FRICTION = 0.962;
-// Cap on the unique run rendered in the native scroll row. Kept moderate
-// because the row is rendered LOOP_COPIES times for the seamless loop.
-const MAX_UNIQUE_CARDS = 44;
+// Below this the ring is wrapped and invisible, so its loop can rest.
+const PROGRESS_AT_TOP = 0.002;
 // Seamless-loop geometry: the unique run is rendered this many times and the
 // viewport lives in the middle copy. Because every copy is pixel-identical,
 // jumping scrollLeft by exactly one run-width is invisible.
@@ -172,9 +161,9 @@ function readUnrollProgress(): number {
 }
 
 type MarqueeCardProps = {
-  card: TcgCard;
+  card: HomeCard;
   index: number;
-  onSelect: (card: TcgCard) => void;
+  onSelect: (card: HomeCard) => void;
 };
 
 /**
@@ -188,33 +177,25 @@ const MarqueeCard = memo(function MarqueeCard({ card, index, onSelect }: Marquee
       className="marquee-card"
       data-marquee-index={index}
       tabIndex={-1}
-      aria-label={formatCardDisplayName(card)}
+      aria-label={`${card.name}, ${card.set}`}
       onClick={() => onSelect(card)}
     >
       <div className="marquee-card-cyl">
         <div className="marquee-card-inner">
-          <PremiumHoloCard
-            src={card.image}
-            alt=""
-            sizes="(max-width: 640px) 88px, 160px"
-            // List-sized scans are already ~245px. Skip /_next/image so the
-            // ring does not queue dozens of optimizer hits against the hero.
-            unoptimized
-            loading="lazy"
-            innerClassName="marquee-card-art"
-            max={0}
-            allowTouchTilt={false}
-          >
+          <span
+            className="holo-aura"
+            aria-hidden="true"
+            style={{ "--glow": card.glow } as CSSProperties}
+          />
+          <div className="marquee-card-art">
+            <HomeCardArt card={card} alt="" sizes="(max-width: 640px) 88px, 128px" />
+            <span className="holo-weave" aria-hidden="true" />
             <span className="marquee-card-sheen" aria-hidden="true" />
             <span className="marquee-card-caption" aria-hidden="true">
-              <span className="marquee-card-name">{formatCardDisplayName(card)}</span>
-              {(card.setName || card.collectorNumber) && (
-                <span className="marquee-card-meta">
-                  {[formatSetDisplayName(card), card.collectorNumber].filter(Boolean).join(" · ")}
-                </span>
-              )}
+              <span className="marquee-card-name">{card.name}</span>
+              <span className="marquee-card-meta">{card.set}</span>
             </span>
-          </PremiumHoloCard>
+          </div>
         </div>
       </div>
     </button>
@@ -231,12 +212,7 @@ const MarqueeCard = memo(function MarqueeCard({ card, index, onSelect }: Marquee
  * moving the cylinder as a rigid body, stealing page scroll, or cancelling a
  * user pan.
  */
-export function CardMarquee({ cards }: { cards: TcgCard[] }) {
-  const live = useHomeLiveCards();
-  const row = useMemo(
-    () => (live.marquee ?? cards).slice(0, MAX_UNIQUE_CARDS),
-    [cards, live.marquee],
-  );
+export function CardMarquee({ cards: row }: { cards: HomeCard[] }) {
   // INFINITE LOOP: render the unique run LOOP_COPIES times and keep the
   // viewport inside the middle copy. Swiping is plain native scroll (full
   // momentum); scrollLeft is normalized back into the middle copy on animation
@@ -357,14 +333,13 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
   const runWidthRef = useRef(0);
   const loopCenteredRef = useRef(false);
   const settleTimerRef = useRef(0);
-  // scrollWidth/clientWidth are layout reads. They only change when the track
-  // resizes, so cache the scrollable extent there instead of re-reading it on
-  // every animation frame.
+  // These sizes are layout reads. They only change when the track resizes, so
+  // they are cached there instead of read again on every animation frame.
   const maxScrollRef = useRef(0);
+  const clientWidthRef = useRef(0);
+  const trackHeightRef = useRef(0);
   // Unspool progress 0..1 (0 = fully wrapped ring, 1 = flat line at rest).
   const progressRef = useRef(1);
-  // Layout-derived target; progressRef eases toward this every frame.
-  const progressTargetRef = useRef(1);
   // Whether a non-flat transform is currently written, so we can clear once.
   const ringDirtyRef = useRef(false);
   // Layout padding-top (px). The 3D camera must sit on the card line, not
@@ -378,6 +353,8 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       return;
     }
     halfViewportRef.current = (window.innerWidth || 1) / 2;
+    clientWidthRef.current = scroller.clientWidth;
+    trackHeightRef.current = track.offsetHeight;
     maxScrollRef.current = scroller.scrollWidth - scroller.clientWidth;
     padTopRef.current = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
     // offsetLeft is layout, not paint — getBoundingClientRect would include the
@@ -484,91 +461,22 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
     };
   }, [loopEnabled, normalizeLoop]);
 
-  /* ── Vertical wheel belongs to the page ──────────────────────────────────
-     A horizontally-scrollable overflow box converts vertical wheel into a
-     strip pan, which stole the hero↔ring unroll. Forward vertical wheels to
-     the page; keep native overflow for horizontal / shift-wheel. */
+  /* Pictures are decoded before the first scroll, or two dozen of them decode
+     in the very frame the ring appears. */
   useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) {
-      return;
+    const images = scrollerRef.current?.querySelectorAll("img");
+    const decode = () => {
+      for (const image of Array.from(images ?? []).slice(0, row.length)) {
+        void image.decode().catch(() => undefined);
+      }
+    };
+    if (typeof requestIdleCallback !== "function") {
+      const timer = window.setTimeout(decode, 600);
+      return () => window.clearTimeout(timer);
     }
-    const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey) {
-        return;
-      }
-      const absX = Math.abs(event.deltaX);
-      const absY = Math.abs(event.deltaY);
-      const horizontal = event.shiftKey || absX > absY;
-      if (horizontal) {
-        pausedUntilRef.current = Date.now() + RESUME_DELAY;
-        return;
-      }
-      if (event.cancelable) {
-        event.preventDefault();
-      }
-      smoothScrollBy(wheelDeltaPixels(event.deltaY, event.deltaMode), event);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    retainSmoothPageScroll();
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      releaseSmoothPageScroll();
-    };
-  }, []);
-
-  /* ── Unspool progress ────────────────────────────────────────────────────
-     Page-scroll over 0.6× viewport — same driver as HeroScene. 0 at rest
-     (wrapped, invisible) → 1 once you've scrolled 60vh (flat). One source
-     of truth for phones and desktop so the negative-margin tuck cannot seed
-     a wrapped ring onto the first screen.
-
-     CRUCIAL — dual scroll sources: the phone app shell scrolls an inner
-     container (#app-scroll-root), NOT the window, and scroll events don't
-     bubble. Without the second listener the progress never updates on phones
-     and the ring sits invisible at its staged entry (the old "iOS can't
-     render it" symptom). Listen to BOTH. */
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || typeof window === "undefined") {
-      return;
-    }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      progressRef.current = 1;
-      progressTargetRef.current = 1;
-      return;
-    }
-    let ticking = false;
-    const update = () => {
-      ticking = false;
-      const target = readUnrollProgress();
-      progressTargetRef.current = target;
-    };
-    const onPageScroll = () => {
-      if (ticking) {
-        return;
-      }
-      ticking = true;
-      requestAnimationFrame(update);
-    };
-    const onResize = () => {
-      if (ticking) {
-        return;
-      }
-      ticking = true;
-      requestAnimationFrame(update);
-    };
-    update();
-    const appScrollRoot = getAppScrollRoot();
-    window.addEventListener("scroll", onPageScroll, { passive: true });
-    window.addEventListener("resize", onResize, { passive: true });
-    appScrollRoot?.addEventListener("scroll", onPageScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onPageScroll);
-      window.removeEventListener("resize", onResize);
-      appScrollRoot?.removeEventListener("scroll", onPageScroll);
-    };
-  }, []);
+    const idle = requestIdleCallback(decode, { timeout: 2000 });
+    return () => cancelIdleCallback(idle);
+  }, [row.length]);
 
   /* ── Native scroll + THE 3D RING ENGINE (single rAF loop) ──────── */
   useEffect(() => {
@@ -592,7 +500,6 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
     let lastTrackTransform = "";
     let lastTrackOrigin = "";
     let lastPerspOrigin = "";
-    let lastShellOpacity = "";
     const marqueeShell = el.parentElement;
     // Mirrors the `data-ring` attribute on the scroller. The ENTIRE 3D chain is
     // scoped to it in CSS — `perspective` here, `preserve-3d` on the track and
@@ -607,9 +514,12 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
     // the 3D context on for the rest of the session.
     let ringAttr = el.hasAttribute("data-ring");
     let lastTs = performance.now();
+    let running = false;
     let drifting = false;
     let visible = true;
     let progressSeeded = false;
+    // `data-awake` shows the ring. Hidden, it stays posed for the first scroll.
+    let awake = marqueeShell?.hasAttribute("data-awake") ?? false;
     let isFlat = true;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -622,21 +532,21 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       lastTs = now;
       const isMobile = halfViewportRef.current < MOBILE_HALF_W;
 
-      // Layout target every frame. Displayed progress eases toward it so
-      // discrete wheel notches glide instead of hitching, and the orbit
-      // keeps running through the unroll.
-      const target = readUnrollProgress();
-      progressTargetRef.current = target;
-      if (reduceMotion) {
-        progressRef.current = target;
-        progressSeeded = true;
-      } else if (!progressSeeded) {
+      // Displayed progress eases toward the scroll so discrete wheel notches
+      // glide instead of hitching. Without motion the strip is simply flat.
+      const target = reduceMotion ? 1 : readUnrollProgress();
+      if (reduceMotion || !progressSeeded) {
         progressRef.current = target;
         progressSeeded = true;
       } else {
         const smoothMs = isMobile ? PROGRESS_SMOOTH_MS_MOBILE : PROGRESS_SMOOTH_MS;
         const k = 1 - Math.exp(-dt / smoothMs);
         progressRef.current += (target - progressRef.current) * k;
+      }
+      const atTop = target < PROGRESS_AT_TOP && progressRef.current < PROGRESS_AT_TOP * 2;
+      if (atTop === awake) {
+        awake = !atTop;
+        marqueeShell?.toggleAttribute("data-awake", awake);
       }
 
       let scrollLeft = el.scrollLeft;
@@ -724,13 +634,13 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       // Camera on the visible card line, not the padded box centre (that
       // skews the cylinder) and not the midpoint of the 30k-wide track
       // (that pulls the front of the ring off to one side).
-      const camY = padTopRef.current + track.offsetHeight / 2;
+      const camY = padTopRef.current + trackHeightRef.current / 2;
       const perspOrigin = `50% ${camY.toFixed(1)}px`;
       if (perspOrigin !== lastPerspOrigin) {
         el.style.perspectiveOrigin = perspOrigin;
         lastPerspOrigin = perspOrigin;
       }
-      const originX = scrollLeft + el.clientWidth / 2;
+      const originX = scrollLeft + clientWidthRef.current / 2;
       const trackOrigin = `${originX.toFixed(1)}px 50%`;
       if (trackOrigin !== lastTrackOrigin) {
         track.style.transformOrigin = trackOrigin;
@@ -749,11 +659,8 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
         Math.min(RING_STAGE_LIFT_END, liftCeiling),
         progress,
       );
-      const liftY = isMobile ? 0 : -stageLift - entryY;
-      if (isMobile && marqueeShell && lastShellOpacity !== "1") {
-        marqueeShell.style.opacity = "1";
-        lastShellOpacity = "1";
-      }
+      // Without motion the hero never makes room, so the strip keeps its own line.
+      const liftY = isMobile || reduceMotion ? 0 : -stageLift - entryY;
       // Drift always lives on the track (same slide as the flat slider).
       // Putting it in theta ALONE, with no matching track translate, left
       // on-screen cards at sLayout ≈ 0 with |s| ≈ drift — i.e. looking at
@@ -875,14 +782,19 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
         }
       }
 
+      if (atTop) {
+        running = false;
+        rafRef.current = 0;
+        return;
+      }
       rafRef.current = requestAnimationFrame(step);
     };
 
     /* ---- RUN ONLY WHILE THE STRIP IS NEAR THE VIEWPORT --------------------
        The engine used to hold a 60fps loop open for the entire lifetime of the
        home page, projecting a ring nobody could see. Park it when the strip is
-       scrolled away; the progress listener keeps progressRef current, so the
-       first frame back on screen is already correct. */
+       scrolled away, and at the top of the page where it is still invisible. A
+       scroll starts it again. */
     // Hand the cards back to the 2D world: clear the projection and drop the 3D
     // context. Parking the loop is not enough on its own — on a phone the strip
     // starts below the fold with progress 0 ("wrapped"), so the very first frame
@@ -911,7 +823,6 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       }
     };
 
-    let running = false;
     const start = () => {
       if (running || document.hidden) {
         return;
@@ -955,6 +866,15 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       }
     };
     document.addEventListener("visibilitychange", onDocumentVisibilityChange);
+    // Phones scroll an inner container, whose scroll events never reach the window.
+    const onPageScroll = () => {
+      if (visible) {
+        start();
+      }
+    };
+    const appScrollRoot = getAppScrollRoot();
+    window.addEventListener("scroll", onPageScroll, { passive: true });
+    appScrollRoot?.addEventListener("scroll", onPageScroll, { passive: true });
     start();
 
     return () => {
@@ -963,10 +883,8 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
       document.removeEventListener("visibilitychange", onDocumentVisibilityChange);
       resize.disconnect();
       window.removeEventListener("resize", onResize);
-      if (marqueeShell) {
-        marqueeShell.style.opacity = "";
-        marqueeShell.style.pointerEvents = "";
-      }
+      window.removeEventListener("scroll", onPageScroll);
+      appScrollRoot?.removeEventListener("scroll", onPageScroll);
     };
   }, [loopEnabled, measureCards, normalizeLoop]);
 
@@ -1205,15 +1123,12 @@ export function CardMarquee({ cards }: { cards: TcgCard[] }) {
   }, [clearFanHover]);
 
   const openCard = useCallback(
-    (card: TcgCard) => {
-      stashCardForNavigation(card);
-      router.push(`/cards/${card.slug}`);
-    },
+    (card: HomeCard) => router.push(`/cards/${card.slug}`),
     [router],
   );
 
   const onCardClick = useCallback(
-    (card: TcgCard) => {
+    (card: HomeCard) => {
       if (movedRef.current) {
         return;
       }

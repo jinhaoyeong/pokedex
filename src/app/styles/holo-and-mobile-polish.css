@@ -29,7 +29,7 @@
 /* ============================================================= */
 /* 1 · HOME HERO — dynamic card fan + art-matched ambient aura    */
 /* ============================================================= */
-.showcase-card { transition: transform 0.55s var(--ease-out), filter 0.4s ease; }
+.showcase-card { transition: transform 0.55s var(--ease-out); }
 
 /* =============================================================
    UNIFIED AMBIENT CARD GLOW — one blueprint for the home fan,
@@ -55,7 +55,12 @@
   pointer-events: none;
 }
 .showcase-card-aura,
-.holo-aura { z-index: -1; }
+.holo-aura {
+  z-index: -1;
+  /* The home line-up brings its own colour, which needs no blurred copy of the art. */
+  background: radial-gradient(closest-side, var(--glow, transparent), color-mix(in srgb, var(--glow, transparent) 45%, transparent) 45%, transparent);
+  filter: none;
+}
 /* Softly bloom on hover/tap — capped so it reads as ambient light, not a slab. */
 .showcase-card:hover .showcase-card-aura,
 .showcase-card.is-touch-active .showcase-card-aura,
@@ -79,7 +84,7 @@
 /* The hovered card floats up + forward dramatically, its aura swelling into a
    soft halo. Per-card transforms mirror the resting fan so the 3D cursor tilt
    (on the inner) survives simultaneously with the lift. */
-.showcase-card:hover { z-index: 8; filter: drop-shadow(0 40px 48px rgba(0, 0, 0, 0.62)); }
+.showcase-card:hover { z-index: 8; }
 .showcase-card-1:hover { transform: translate(calc(-50% - var(--gap2)), 0.2rem) rotate(-9deg) scale(1.12); }
 .showcase-card-2:hover { transform: translate(calc(-50% - var(--gap1)), -1.4rem) rotate(-5deg) scale(1.13); }
 .showcase-card-3:hover { transform: translate(-50%, -2.8rem) rotate(0deg) scale(1.16); }
@@ -89,8 +94,8 @@
 /* The platform glow gently breathes so the fan looks lit by shifting foil. */
 .showcase-glow { animation: showcase-breathe 12s ease-in-out infinite; }
 @keyframes showcase-breathe {
-  0%, 100% { opacity: 0.85; filter: blur(55px) hue-rotate(0deg); }
-  50%      { opacity: 1;    filter: blur(48px) hue-rotate(-16deg); }
+  0%, 100% { opacity: 0.8; }
+  50%      { opacity: 1; }
 }
 /* Breathing ambient "moat" — a soft ring of light that surrounds the whole
    platform structure and pulses slowly, giving the stage physical presence. */
@@ -102,8 +107,7 @@
   z-index: 0;
   pointer-events: none;
   border-radius: 50%;
-  background: radial-gradient(60% 58% at 50% 52%, transparent 58%, rgba(120, 150, 255, 0.14) 74%, rgba(255, 120, 140, 0.1) 86%, transparent 96%);
-  filter: blur(26px);
+  background: radial-gradient(closest-side, transparent 40%, rgba(120, 150, 255, 0.08) 68%, rgba(170, 130, 200, 0.04) 84%, transparent);
   animation: moat-breathe 8s ease-in-out infinite;
 }
 @keyframes moat-breathe {
@@ -430,11 +434,10 @@
             mask-image: linear-gradient(to right, transparent 0, #000 12%, #000 88%, transparent 100%);
     /* Tuck under the receded fan so the scrolled frame is not a huge void
        above the row. Extra pad is clip room for the tilted cylinder. First
-       paint stays hero-only: this starts at opacity 0; JS raises the shell
-       and the engine fades the wrapped ring in as you scroll. rem, not vh. */
+       paint stays hero-only: the engine shows the strip (`data-awake`) and
+       fades the wrapped ring in as you scroll. rem, not vh. */
     margin-top: -10.5rem;
     margin-bottom: 0;
-    opacity: 0;
   }
   .marquee-scroller {
     padding: 5.75rem 0;
@@ -445,7 +448,6 @@
   }
   .showcase::after {
     opacity: 0.18 !important;
-    filter: blur(22px) !important;
   }
   .showcase-glow {
     opacity: 0.55;
@@ -548,8 +550,10 @@
 /* The repeated image-backed aura can leave card-shaped compositor bands in the
    moving slider. Keep it dormant for every inactive card; the existing active
    rule still raises it to the intended 0.42 focal glow. */
-.marquee-card .holo-aura,
-.marquee-card.is-fan:not(.is-active) .holo-aura { opacity: 0; }
+.marquee-card:not(.is-active) .holo-aura,
+.marquee-card:not(.is-active) .holo-weave { display: none; }
+.marquee-card.is-active .holo-aura { animation: aura-in 380ms var(--ease-out); }
+@keyframes aura-in { from { opacity: 0; transform: scale(1); } }
 
 /* Keep the caption legible above the holo weave. */
 .marquee-card-caption { z-index: 6; }
@@ -579,10 +583,7 @@
      (~5rem) overran the padding and got sliced into the "separation line". This
      hugs the card as a clean colour halo — same glow, no hard edge. Scoped to
      .marquee-card so the hero fan / Binder auras keep their full bloom. */
-  .marquee-card .holo-aura {
-    inset: -12%;
-    filter: blur(28px) saturate(1.5) brightness(1.06);
-  }
+  .marquee-card .holo-aura { inset: -12%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -802,7 +803,6 @@
 
 .showcase-card.is-touch-active {
   z-index: 9;
-  filter: drop-shadow(0 52px 70px rgba(0, 0, 0, 0.78));
 }
 
 .showcase-card-1.is-touch-active {
@@ -860,10 +860,6 @@
   .showcase-stage:not(.is-touch-open):hover {
     --gap1: clamp(5.5rem, 10vw, 8rem);
     --gap2: clamp(10rem, 19vw, 14rem);
-  }
-
-  .showcase-card:hover:not(.is-touch-active) {
-    filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.6));
   }
 
   .showcase-card-1:hover:not(.is-touch-active) {
@@ -959,24 +955,13 @@
      lights up during a real touch-drag — keep it for the premium glow. (The
      white specular ::after and the white weave are removed globally below.) */
 
-  /* 2 · Slightly lighter blur for the GPU; the unified opacity/mask/size are
-     inherited from the shared blueprint. The tall slider track (below) keeps the
-     resting glow clear of the clip, so no seam. */
-  .showcase-card-aura,
-  .holo-aura {
-    filter: blur(46px) saturate(1.55) brightness(1.05);
-  }
-
   /* 4 · Silence every idle "breathing" loop — they repaint large blurred layers
      forever even when nothing is on screen. */
   .showcase-glow,
   .showcase::after,
   .showcase-card-aura,
   .holo-aura { animation: none !important; }
-  /* The ambient moat and platform glow are the biggest blurred surfaces; make
-     them static and lighter. */
-  .showcase::after { filter: blur(14px) !important; opacity: 0.5 !important; }
-  .showcase-glow { filter: blur(38px) !important; }
+  .showcase::after { opacity: 0.5 !important; }
 
   /* 5 · Drop the backdrop-blur on the marquee edge fades — backdrop-filter is
      one of the costliest effects on mobile. The transparency mask alone still
@@ -988,7 +973,6 @@
   }
 
   /* 6 · Lighter drop-shadows (large-radius shadows are expensive to rasterise).*/
-  .showcase-card { filter: drop-shadow(0 14px 20px rgba(0, 0, 0, 0.55)) !important; }
   .marquee-card-art { box-shadow: 0 8px 14px rgba(0, 0, 0, 0.4) !important; }
 
   /* 7 · Force hardware compositing on the track (not the scroller). A
@@ -1005,7 +989,6 @@
   .showcase-card.is-touch-active .showcase-card-aura,
   .marquee-card.is-active .holo-aura {
     opacity: 0.42;
-    filter: blur(46px) saturate(1.55) brightness(1.06);
     transform: scale(1.12) translateZ(0);
   }
 }

@@ -28,12 +28,13 @@ export function Reveal({
     }
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) {
+        // A fast scroll can pass an element between two checks.
+        if (entry.isIntersecting || entry.boundingClientRect.bottom < 0) {
           setShown(true);
           observer.disconnect();
         }
       },
-      { threshold: 0.1, rootMargin: "0px 0px -6% 0px" },
+      { rootMargin: "0px 0px -7% 0px" },
     );
     observer.observe(el);
     return () => observer.disconnect();

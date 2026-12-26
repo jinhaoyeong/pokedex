@@ -4,6 +4,7 @@ import {
   recordHostSuccess as recordGovernedHostSuccess,
   runGovernedHostRequest,
 } from "@/lib/market/host-governor";
+import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import { isPublicHtmlTransportBlocked } from "@/lib/market/source-failure";
 
 const PUBLIC_FETCH_HEADERS = {
@@ -424,6 +425,11 @@ export async function fetchPublicPageText(
   options: PublicPageFetchOptions = {},
 ) {
   const host = hostOf(url);
+  // These sites refuse automated reading. Callers treat this like any other miss,
+  // and nothing is logged, because it is a setting and not a failure.
+  if (firstPartyMarketOnly()) {
+    throw new PublicPageBlockedError(403, `${host} is not read while FIRST_PARTY_MARKET_ONLY is on`);
+  }
   const breakable = isBreakableHost(host);
   const readerOptions = {
     preferHtml: options.preferHtml,

@@ -51,6 +51,11 @@ const CATALOG_SET_IDS = new Map(Object.entries(TCGDEX_SET_IDS).map(([id, tcgdexI
 
 /** The ids an English set may be stored under when a link names it the way TCGdex does (`me06` for `me6`). */
 export function catalogSetIdCandidates(setId: string): string[] {
+  // TCGdex lists the Japanese "+" subsets twice. Pictures and prices are under the "+", whose `sm` can be small.
+  if (/^sm\d[+p]$/i.test(setId)) {
+    const number = setId[2];
+    return [`SM${number}+`, `sm${number}+`, `SM${number}p`];
+  }
   const unpadded = setId.replace(/^([a-z]+)0(?=\d)/, "$1");
   const ids = [CATALOG_SET_IDS.get(setId), unpadded.replace(".5", "pt5"), unpadded.replace(".5", "5"), setId];
   return [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -62,6 +67,10 @@ export function catalogSetIdCandidates(setId: string): string[] {
  */
 export function catalogSlugCandidates(slug: string): string[] {
   const at = slug.lastIndexOf("-");
+  const japanese = slug.match(/^ja--(sm\d[+p])(-.+)$/i);
+  if (japanese) {
+    return [...new Set([slug, ...catalogSetIdCandidates(japanese[1]).map((set) => `ja--${set}${japanese[2]}`)])];
+  }
   if (slug.includes("--") || at < 1) {
     return [slug];
   }

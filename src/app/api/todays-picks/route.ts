@@ -12,8 +12,6 @@ export async function GET() {
 
   return NextResponse.json(
     {
-      pool: preview.pool,
-      hero: preview.hero,
       picks: preview.picks,
       source: preview.source,
     },
