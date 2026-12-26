@@ -279,7 +279,10 @@ export async function searchCatalogByName({
               and(...words.map((word) => ilike(cardsCatalog.name, `%${word}%`))),
               and(...words.map((word) => ilike(cardsCatalog.englishName, `%${word}%`))),
               ...japanese.species.map((name) => ilike(cardsCatalog.name, `%${name}%`)),
-              ...(japanese.printed.length ? [inArray(cardsCatalog.name, japanese.printed)] : []),
+              // Cards opened before December 2026 were saved with their name written twice.
+              ...(japanese.printed.length
+                ? [inArray(cardsCatalog.name, japanese.printed.flatMap((name) => [name, `${name} (${name})`]))]
+                : []),
             ),
           ),
         )

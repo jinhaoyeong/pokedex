@@ -54,6 +54,19 @@ function normalizeForSearch(value: string) {
     .trim();
 }
 
+/**
+ * The seed script leaves the file in WAL mode, which needs a writable folder. The
+ * deployed site has none: there the file opens, and then every query fails. Read
+ * into memory, with bytes 18 and 19 set to "no WAL", it works everywhere.
+ */
+export function openInMemory(file: string): SqliteNamesDb {
+  const bytes = fs.readFileSync(file);
+  bytes[18] = 1;
+  bytes[19] = 1;
+  // Its types only know a file name.
+  return new Database(bytes as unknown as string);
+}
+
 function getLocalNamesSqlite(): SqliteNamesDb | null {
   if (globalForNamesSqlite.__pokedexNamesSqlite) {
     return globalForNamesSqlite.__pokedexNamesSqlite;
@@ -64,10 +77,7 @@ function getLocalNamesSqlite(): SqliteNamesDb | null {
       return null;
     }
 
-    globalForNamesSqlite.__pokedexNamesSqlite = new Database(LOCAL_NAMES_SQLITE_PATH, {
-      readonly: true,
-      fileMustExist: true,
-    });
+    globalForNamesSqlite.__pokedexNamesSqlite = openInMemory(LOCAL_NAMES_SQLITE_PATH);
     return globalForNamesSqlite.__pokedexNamesSqlite;
   } catch {
     return null;

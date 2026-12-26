@@ -16,7 +16,7 @@ import type { CardLanguageCode, TcgCard } from "@/types/pokemon";
 import { applyCanonicalJapaneseIdentityToCard } from "@/lib/japanese-market-identity";
 import { attachFinishMarketsToCard } from "@/lib/card-finish";
 import { getLocalizedSetMarketProfile } from "@/lib/localized-set-market";
-import { expandCatalogSetFilterKeys } from "@/lib/pokemon-tcg/text-and-collector-utils";
+import { expandCatalogSetFilterKeys, formatBilingualName } from "@/lib/pokemon-tcg/text-and-collector-utils";
 
 function physicalCatalogCard(card: TcgCard | null | undefined): TcgCard | null {
   if (!card || isPokemonTcgPocketPrint(card)) {
@@ -137,7 +137,7 @@ export function rowToCard(row: CardIndexRow): TcgCard {
     languageLabel: LANGUAGE_LABELS[language] ?? LANGUAGE_LABELS.en,
     name:
       language !== "en" && localizedName
-        ? `${localizedName} (${englishName})`
+        ? formatBilingualName(localizedName, englishName)
         : row.name,
     localizedName,
     englishName,
@@ -518,7 +518,7 @@ function localIndexRowToCard(row: LocalCardsIndexRow): TcgCard {
       languageLabel: LANGUAGE_LABELS[language] ?? LANGUAGE_LABELS.en,
       name:
         language !== "en" && localizedName && englishName && localizedName !== englishName
-          ? `${localizedName} (${englishName})`
+          ? formatBilingualName(localizedName, englishName)
           : row.name,
       localizedName,
       englishName,
