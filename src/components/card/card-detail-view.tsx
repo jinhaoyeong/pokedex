@@ -236,7 +236,7 @@ export function CardDetailView({ card }: { card: TcgCard }) {
             title="Gameplay and sources"
           />
 
-          <div className={showAttacks ? "mx-pair mx-pair--even" : undefined}>
+          <div className="grid gap-5">
             {showAttacks ? (
               <section className="sheet mx-sheet">
                 <header className="sheet-band">

@@ -1,15 +1,19 @@
 "use client";
 
+import { useState } from "react";
+
 import { ClientPrice } from "@/components/client-price";
 import { PokeInvestCredit } from "@/components/pokeinvest-credit";
 import { isPokeInvestSource, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
 import { buildExactPrintPopulationQuery } from "@/lib/market/population-search";
 import { formatMarketDate, priceAtGrade, RAW_GRADE } from "@/lib/market/price-comparison";
 import {
+  countGrades,
   ebaySearchHref,
   findLowestListing,
   gradeName,
   tilesShowCensus,
+  topGrades,
   type SlabTileGroup,
 } from "@/lib/market/slab-tiles";
 import type { SaleRecord, TcgCard } from "@/types/pokemon";
@@ -72,6 +76,11 @@ export function CardMarketOverview({
   isCheckingGrades: boolean;
   isCheckingPopulation: boolean;
 }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const top = topGrades(groups, grade);
+  const gradeCount = countGrades(groups);
+  const isLong = countGrades(top) < gradeCount;
+  const listed = isExpanded ? groups : top;
   const name = gradeName(grade);
   const rawPrice = priceAtGrade(card, RAW_GRADE);
   const price = priceAtGrade(card, grade);
@@ -157,7 +166,7 @@ export function CardMarketOverview({
         </a>
       </div>
 
-      <div className="mo-groups">
+      <div className="mo-groups" data-short={isLong && !isExpanded ? "" : undefined}>
         <div className="mo-group" role="group" aria-label="Ungraded">
           <p className="mx-label">Ungraded</p>
           <div className="mo-tiles">
@@ -172,12 +181,13 @@ export function CardMarketOverview({
             </button>
           </div>
         </div>
-        {groups.map(({ service, total, tiles }) => {
+        {listed.map(({ service, total, tiles }) => {
           const hasCounts = tiles.some((tile) => tile.count !== null);
           return (
             <div
               key={service}
               className="mo-group"
+              data-chosen={tiles.some((tile) => tile.grade === grade) ? "" : undefined}
               role="group"
               aria-label={`${service} ${hasCounts ? "population" : "grades"}`}
             >
@@ -230,6 +240,16 @@ export function CardMarketOverview({
       </div>
 
       <footer className="mo-foot">
+        {isLong ? (
+          <button
+            type="button"
+            className="mo-all"
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded(!isExpanded)}
+          >
+            {isExpanded ? "Show fewer" : `Show all ${gradeCount} grades`}
+          </button>
+        ) : null}
         <div className="mo-notes">
           {isCheckingGrades && !groups.length ? (
             <p className="mx-note" role="status">

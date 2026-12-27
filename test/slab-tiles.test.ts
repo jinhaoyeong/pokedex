@@ -3,11 +3,13 @@ import test from "node:test";
 
 import {
   buildSlabTileGroups,
+  countGrades,
   findLowestListing,
   isSlabGrade,
   openingGrade,
   otherPriceSites,
   tilesShowCensus,
+  topGrades,
 } from "../src/lib/market/slab-tiles";
 import type { ActiveListing, GradedPrice, MarketQuote, PsaPopulationSnapshot, SaleRecord } from "../src/types/pokemon";
 
@@ -113,6 +115,33 @@ test("the page opens on the preferred grader, else the raw card, else any price"
   assert.equal(openingGrade(groups, true, "TAG"), "Ungraded");
   assert.equal(openingGrade(groups, false, "All"), "PSA 9");
   assert.equal(openingGrade([], false, "All"), "Ungraded");
+});
+
+test("a long list opens on the top grades, and always keeps the chosen one", () => {
+  const list = (service: string, grades: string[]) => grades.map((grade) => price(`${service} ${grade}`, 10));
+  const halves = ["10", "9.5", "9", "8.5", "8", "7.5", "7", "6.5", "6", "5.5", "5"];
+  const groups = buildSlabTileGroups({
+    gradedPrices: [
+      ...list("PSA", ["10", "9", "8.5", "8", "7.5", "7", "6", "5", "4", "3", "2", "1"]),
+      ...list("CGC", halves),
+      ...list("BGS", ["9.5", "9", "8.5", "8", "7"]),
+      ...list("TAG", ["9", "8"]),
+    ],
+    psaPopulation: census(),
+  });
+  const shown = (chosen: string) =>
+    Object.fromEntries(topGrades(groups, chosen).map(({ service, tiles }) => [service, tiles.map((tile) => tile.label)]));
+
+  assert.equal(countGrades(groups), 30);
+  assert.deepEqual(shown("Ungraded"), {
+    PSA: ["10", "9", "8", "7", "6", "5", "4", "3", "2", "1"],
+    CGC: ["10", "9.5", "9", "8.5"],
+    BGS: ["9.5", "9", "8.5", "8", "7"],
+    TAG: ["9", "8"],
+  });
+  assert.deepEqual(shown("CGC 5.5").CGC, ["10", "9.5", "9", "8.5", "5.5"]);
+  const few = groups.filter(({ service }) => service !== "CGC");
+  assert.deepEqual(topGrades(few, "Ungraded"), few, "a list that fits is never cut");
 });
 
 test("a count is listed again only when the tiles cannot show it", () => {

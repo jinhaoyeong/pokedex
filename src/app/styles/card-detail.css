@@ -628,10 +628,6 @@ a.cd-fact-value:hover {
   .mx-pair {
     grid-template-columns: minmax(0, 1.7fr) minmax(19rem, 1fr);
   }
-
-  .mx-pair--even {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* ---------- Shared vocabulary ---------- */
@@ -797,10 +793,30 @@ a.cd-fact-value:hover {
   padding: 1.3rem var(--pad) 1.35rem;
 }
 
+@media (min-width: 640px) {
+  .mo-lead {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .mo-stats {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
 @media (min-width: 900px) {
   .mo-lead {
     grid-template-columns: minmax(16rem, auto) minmax(0, 1fr) auto;
-    align-items: center;
+  }
+
+  .mo-stats {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .mo-buy {
+    grid-column: 3;
   }
 }
 
@@ -844,6 +860,10 @@ a.cd-fact-value:hover {
     border-left: 1px solid var(--rule-strong);
     padding-left: 1.25rem;
   }
+}
+
+.mo-stats:empty {
+  display: none;
 }
 
 .mo-stats dt {
@@ -941,17 +961,24 @@ a.cd-fact-value:hover {
   transition: background-color 150ms ease;
 }
 
-/* On a phone every grader keeps to one line that slides sideways, so all of
-   them stay in reach of the price they change. */
-@media (max-width: 639px) {
-  .mo-group {
-    width: 100%;
+/* On phones and tablets every grader keeps to one line that slides sideways, so
+   all of them stay in reach of the price they change. */
+@media (max-width: 1023px), (max-width: 1279px) and (pointer: coarse) {
+  /* The raw card stays put while the first grader slides beside it. Its basis
+     leaves room for the raw card alone, so no other grader squeezes in. */
+  .mo-group:nth-child(2) {
+    flex: 1 1 calc(100% - 8rem);
+  }
+
+  .mo-group:nth-child(2) .mo-tiles {
+    margin-left: 0;
+    padding-left: 2px;
   }
 
   .mo-tiles {
     flex-wrap: nowrap;
-    margin-inline: calc(var(--pad) * -1);
-    padding: 2px var(--pad);
+    margin-inline: -2px;
+    padding: 2px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -959,6 +986,29 @@ a.cd-fact-value:hover {
 
   .mo-tiles::-webkit-scrollbar {
     display: none;
+  }
+}
+
+@media (max-width: 1199px) {
+  /* A long list opens on the raw card, two graders and the chosen grade. */
+  .mo-groups[data-short] .mo-group:nth-child(n + 4):not([data-chosen]) {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .mo-group:nth-child(n + 3) {
+    width: 100%;
+  }
+
+  .mo-group:nth-child(n + 3) .mo-tiles {
+    margin-inline: calc(var(--pad) * -1);
+    padding-inline: var(--pad);
+  }
+
+  .mo-group:nth-child(2) .mo-tiles {
+    margin-right: calc(var(--pad) * -1);
+    padding-right: var(--pad);
   }
 
   .mo-tile {
@@ -1406,6 +1456,49 @@ a.mo-sale-title:hover {
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* Wide enough, and an attack and a source each read across one line, in the
+   same columns, so neither sheet is ever taller than what it holds. */
+@media (min-width: 768px) {
+  .cd-attack,
+  .cd-source {
+    display: grid;
+    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr) auto;
+    column-gap: 2rem;
+  }
+
+  .cd-attack {
+    grid-template-rows: auto 1fr;
+  }
+
+  .cd-attack-head {
+    display: contents;
+  }
+
+  .cd-attack-damage {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .cd-attack-cost {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .cd-attack-effect {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin-top: 0;
+  }
+
+  .cd-source {
+    align-items: baseline;
+  }
+
+  .cd-source .cd-source-note {
+    margin-top: 0;
+  }
 }
 
 /* The disabled Expand button: still a band action, just not offering

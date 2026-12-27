@@ -154,6 +154,33 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
   });
 }
 
+/** More tiles than this and the list opens on each grader's top grades. */
+const LONG_LIST = 24;
+const TOP_GRADES = 4;
+
+/**
+ * The tiles to open with. A long list keeps PSA's whole grades, which are the ones
+ * with a published count, and the best few of every other grader. The chosen grade
+ * always stays, and one tile is never hidden alone: the button would save nothing.
+ */
+export function topGrades(groups: SlabTileGroup[], chosen: string): SlabTileGroup[] {
+  if (countGrades(groups) <= LONG_LIST) {
+    return groups;
+  }
+  return groups.map((group) => {
+    const tiles = group.tiles.filter(
+      (tile, index) =>
+        tile.grade === chosen ||
+        (group.service === "PSA" ? !tile.label.includes(".") : index < TOP_GRADES),
+    );
+    return group.tiles.length - tiles.length > 1 ? { ...group, tiles } : group;
+  });
+}
+
+export function countGrades(groups: SlabTileGroup[]) {
+  return groups.reduce((sum, { tiles }) => sum + tiles.length, 0);
+}
+
 /**
  * The grade a card opens on: the best priced one of the visitor's preferred
  * grader, otherwise the raw card, otherwise whatever has a price at all.
