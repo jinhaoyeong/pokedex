@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { rebuildCatalogIndex } from "@/lib/catalog-search.server";
 import { cronAuthorized } from "@/lib/cron-auth.server";
 import { syncEnglishCatalog, syncJapaneseCatalog } from "@/lib/market/catalog-sync.server";
 import { syncTcgplayerPrices } from "@/lib/market/tcgplayer-sync.server";
@@ -29,7 +30,8 @@ export async function GET(request: Request) {
       ),
     );
     const prices = await syncTcgplayerPrices({ forMs: WORK_MS - (Date.now() - startedAt) });
-    const result = { ...prices, catalog };
+    // Every server that starts from now on searches the cards and prices just saved.
+    const result = { ...prices, catalog, isSearchable: await rebuildCatalogIndex() };
     console.info("sync-prices cron", result);
     return NextResponse.json(result);
   } catch (error) {

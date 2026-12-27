@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
-import { catalogSlugCandidates } from "@/lib/market/tcgdex-set-ids";
+import { backupPicture } from "@/lib/card-backup-picture.server";
 
 export const runtime = "nodejs";
 
@@ -18,18 +17,13 @@ const ALLOWED_HOSTS = new Set([
   "storage.googleapis.com",
 ]);
 
-/** Sends the browser to the picture of the product a card is sold as. */
-async function redirectToSoldCard(slug: string) {
-  const slugs = catalogSlugCandidates(slug.replace(/^en--/, ""));
-  const listed = await loadCatalogPrices(slugs);
-  const productId = slugs.map((known) => listed.get(known)?.productId).find(Boolean);
-  return productId
+/** Sends the browser to another picture of the same card. */
+async function redirectToBackup(slug: string) {
+  const location = await backupPicture(slug);
+  return location
     ? new NextResponse(null, {
         status: 302,
-        headers: {
-          location: `https://tcgplayer-cdn.tcgplayer.com/product/${productId}_in_1000x1000.jpg`,
-          "cache-control": "public, max-age=86400, s-maxage=86400",
-        },
+        headers: { location, "cache-control": "public, max-age=86400, s-maxage=86400" },
       })
     : NextResponse.json({ error: "No picture known" }, { status: 404 });
 }
@@ -38,7 +32,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const slug = searchParams.get("card");
   if (slug) {
-    return redirectToSoldCard(slug.slice(0, 120));
+    return redirectToBackup(slug.slice(0, 120));
   }
   const target = searchParams.get("url");
 

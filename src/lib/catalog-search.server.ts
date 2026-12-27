@@ -1,11 +1,12 @@
 import "server-only";
 
-import { and, eq, inArray, notLike, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, notLike, sql } from "drizzle-orm";
 
 import { withCacheDb } from "@/db/safe-db";
-import { cardsCatalog, catalogPrices, pokemonSetsDict } from "@/db/schema";
+import { apiPopulationCache, cardsCatalog, catalogPrices, pokemonSetsDict } from "@/db/schema";
 import { englishPart } from "@/lib/card-display-name";
 import { buildCatalogIndex, type CatalogIndex, type SearchPrint } from "@/lib/catalog-search";
+import { isCopyOutdated, packCatalog, unpackCatalog, type CatalogCopy } from "@/lib/catalog-search-copy";
 import { englishCardName, englishSetName } from "@/lib/english-card-name.server";
 import { canonicalSnapshotSlug } from "@/lib/market/market-snapshot";
 import { isCopy, isOwnGroupSet, ownGroupSetId, withoutReplacedCards } from "@/lib/market/tcgplayer-catalog";
@@ -15,8 +16,15 @@ import type { CardLanguageCode } from "@/types/pokemon";
 
 /** Languages we hold the whole catalog of. */
 export const CATALOG_LANGUAGES = ["en", "ja"];
-/** The catalog only grows in the daily sync, so a few hours old is as good as new. */
-const REFRESH_MS = 3 * 60 * 60 * 1000;
+/** How often a running server asks whether the daily sync has saved a newer copy. */
+const REFRESH_MS = 30 * 60 * 1000;
+/** Raise it when `NamedRow` changes. The first search after that is slow once. */
+const COPY_KEY = "catalog-search:1";
+const COPY_KIND = "catalog_search";
+/** Set when the site is built, in next.config.ts. */
+const SITE_BUILT_AT = Number(process.env.SITE_BUILT_AT) || 0;
+/** Lets the page that was just opened ask for its prices before the catalog is read again. */
+const QUIET_MS = 4_000;
 const READ_TIMEOUT_MS = 15_000;
 /** A search waits this long for the first copy, then the live catalogs answer it instead. */
 const FIRST_WAIT_MS = 4_000;
@@ -79,6 +87,10 @@ function readCatalog() {
 }
 
 type LoadedRow = NonNullable<Awaited<ReturnType<typeof readCatalog>>>["rows"][number];
+/** A card with its English name worked out, which takes too long to do for every new server. */
+type NamedRow = Omit<LoadedRow, "isOpened"> & { shownName: string };
+type CopiedSet = Omit<SetRow, "searchText" | "createdAt" | "updatedAt">;
+type Source = CatalogCopy<NamedRow, CopiedSet>;
 
 /** One card can be filed under two names of its set, and once more when somebody opened it. */
 export function onePerCard<T extends Pick<LoadedRow, "cardId" | "setId" | "languageCode" | "imageUrl" | "isOpened" | "value">>(
@@ -107,27 +119,39 @@ export function onePerCard<T extends Pick<LoadedRow, "cardId" | "setId" | "langu
 
 const hasPicture = (url: string | null | undefined) => Boolean(url) && url !== "/icon.svg";
 
-function toPrint(loaded: LoadedRow, set: SetRow | undefined, nameOf: (row: LoadedRow) => string): CatalogPrint {
-  const { isOpened, value, ...row } = loaded;
-  void isOpened;
-  const language = row.languageCode;
+/** What every card of a set shares. Working it out for each card would take as long as reading them. */
+function describeSet(row: NamedRow, sets: Map<string, SetRow>) {
   const setIds = catalogSetIdCandidates(row.setId);
-  const named = englishSetName({
-    setId: row.setId,
-    setCode: row.setCode,
-    setName: set?.name,
-    setEnglishName: set?.englishName ?? undefined,
-  });
+  const set = [row.setId, ...setIds].map((setId) => sets.get(`${row.languageCode}:${setId}`)).find(Boolean);
+  const named =
+    row.languageCode === "ja"
+      ? englishSetName({
+          setId: row.setId,
+          setCode: row.setCode,
+          setName: set?.name,
+          setEnglishName: set?.englishName ?? undefined,
+        })
+      : "";
+  return {
+    set,
+    setName: [set?.englishName ?? set?.name ?? "", named ?? ""].join(" "),
+    setIds: [row.setCode, ...setIds],
+  };
+}
+
+function toPrint(named: NamedRow, { set, setName, setIds }: ReturnType<typeof describeSet>): CatalogPrint {
+  const { shownName, value, ...row } = named;
+  const language = row.languageCode;
   return {
     row: { ...row, searchText: "", marketPriceUsd: null, cardJson: null, createdAt: new Date(0), updatedAt: new Date(0) },
     set,
     slug: canonicalSnapshotSlug(language as CardLanguageCode, row.cardId),
     language,
-    name: language === "ja" ? nameOf(loaded) : row.name,
+    name: shownName,
     printed: language === "ja" ? row.name : "",
-    setName: [set?.englishName ?? set?.name ?? "", language === "ja" ? (named ?? "") : ""].join(" "),
+    setName,
     setId: row.setId,
-    setIds: [row.setCode, ...setIds],
+    setIds,
     number: row.collectorNumber,
     totals: [row.printedTotal, set?.printedTotal, set?.total],
     rarity: row.rarity ?? "",
@@ -138,15 +162,18 @@ function toPrint(loaded: LoadedRow, set: SetRow | undefined, nameOf: (row: Loade
   };
 }
 
-async function buildIndex(): Promise<CatalogIndex<CatalogPrint> | null> {
+/** Every card once, with its English name, from the tables themselves. */
+async function readSource(): Promise<Source | null> {
   const [read, hasNames] = await Promise.all([readCatalog(), loadJapaneseNames()]);
   if (!read?.rows.length) {
     return null;
   }
-  const sets = new Map(read.sets.map((set) => [`${set.languageCode}:${set.setId}`, set]));
   const names = new Map<string, string>();
   /** The English name of a Japanese card, or at least the Pokemon it is about. */
   const nameOf = (row: LoadedRow) => {
+    if (row.languageCode !== "ja") {
+      return row.name;
+    }
     const printed = row.name;
     let name = names.get(printed);
     if (name === undefined) {
@@ -157,46 +184,160 @@ async function buildIndex(): Promise<CatalogIndex<CatalogPrint> | null> {
     }
     return name || (englishPart(row.englishName) ?? "");
   };
-  const isReplaced = (row: LoadedRow) => row.languageCode === "ja" && sets.has(`ja:${REPLACED_SETS[row.setId]}`);
+  const listed = new Set(read.sets.map((set) => `${set.languageCode}:${set.setId}`));
+  const isReplaced = (row: LoadedRow) => row.languageCode === "ja" && listed.has(`ja:${REPLACED_SETS[row.setId]}`);
+  return {
+    rows: onePerCard(withoutReplacedCards(read.rows.filter((row) => !isReplaced(row)))).map((loaded) => {
+      const { isOpened, ...row } = loaded;
+      void isOpened;
+      return { ...row, value: Number(row.value) || 0, shownName: nameOf(loaded) };
+    }),
+    sets: read.sets.map(({ searchText, createdAt, updatedAt, ...set }) => {
+      void [searchText, createdAt, updatedAt];
+      return set;
+    }),
+  };
+}
+
+function indexOf(source: Source): CatalogIndex<CatalogPrint> {
+  const sets = new Map(
+    source.sets.map((set) => [
+      `${set.languageCode}:${set.setId}`,
+      { ...set, searchText: "", createdAt: new Date(0), updatedAt: new Date(0) },
+    ]),
+  );
+  const described = new Map<string, ReturnType<typeof describeSet>>();
   return buildCatalogIndex(
-    onePerCard(withoutReplacedCards(read.rows.filter((row) => !isReplaced(row)))).map((row) => {
-      const set = [row.setId, ...catalogSetIdCandidates(row.setId)]
-        .map((setId) => sets.get(`${row.languageCode}:${setId}`))
-        .find(Boolean);
-      return toPrint(row, set, nameOf);
+    source.rows.map((row) => {
+      const key = `${row.languageCode}:${row.setId}:${row.setCode}`;
+      let set = described.get(key);
+      if (!set) {
+        set = describeSet(row, sets);
+        described.set(key, set);
+      }
+      return toPrint(row, set);
     }),
   );
 }
 
 type Shared = {
-  current: { index: CatalogIndex<CatalogPrint>; builtAt: number } | null;
-  building: Promise<void> | null;
+  current: { index: CatalogIndex<CatalogPrint>; copiedAt: number } | null;
+  checkedAt: number;
+  loading: Promise<void> | null;
+  rebuilding: Promise<boolean> | null;
 };
 
 /** One copy for the whole server: pages and API routes each load their own copy of this file. */
-const shared: Shared = ((globalThis as { catalogSearch?: Shared }).catalogSearch ??= { current: null, building: null });
+const shared: Shared = ((globalThis as { catalogSearch?: Shared }).catalogSearch ??= {
+  current: null,
+  checkedAt: 0,
+  loading: null,
+  rebuilding: null,
+});
 
-function refresh() {
-  shared.building ??= buildIndex()
-    .then((index) => {
-      shared.current = index ? { index, builtAt: Date.now() } : shared.current;
+/** The saved copy, when there is one newer than what this server already has. */
+async function readCopy(newerThan: number) {
+  const rows = await withCacheDb(
+    (db) =>
+      db
+        .select({ packed: apiPopulationCache.gradingDataJson, copiedAt: apiPopulationCache.fetchedAt })
+        .from(apiPopulationCache)
+        .where(and(eq(apiPopulationCache.cacheKey, COPY_KEY), gt(apiPopulationCache.fetchedAt, new Date(newerThan)))),
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+  const source = await unpackCatalog<NamedRow, CopiedSet>(rows?.[0]?.packed);
+  return source ? { source, copiedAt: rows![0].copiedAt.getTime() } : null;
+}
+
+async function saveCopy(source: Source, copiedAt: number) {
+  // A site being worked on must not decide what the live one shows.
+  if (process.env.NODE_ENV !== "production") {
+    return;
+  }
+  const row = {
+    kind: COPY_KIND,
+    hasSignal: true,
+    gradingDataJson: await packCatalog(source),
+    fetchedAt: new Date(copiedAt),
+    updatedAt: new Date(),
+  };
+  await withCacheDb(
+    (db) =>
+      db
+        .insert(apiPopulationCache)
+        .values({ cacheKey: COPY_KEY, ...row })
+        .onConflictDoUpdate({ target: apiPopulationCache.cacheKey, set: row }),
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+}
+
+/**
+ * Reads the catalog from its tables and saves it for every other server. Only
+ * searches that find no copy at all wait for it. False when the database is missing.
+ */
+export function rebuildCatalogIndex(): Promise<boolean> {
+  shared.rebuilding ??= (async () => {
+    const copiedAt = Date.now();
+    const source = await readSource();
+    if (!source) {
+      return false;
+    }
+    shared.current = { index: indexOf(source), copiedAt };
+    shared.checkedAt = copiedAt;
+    await saveCopy(source, copiedAt);
+    return true;
+  })()
+    .catch((error) => {
+      console.error("Card search could not read the catalog", error);
+      return false;
     })
-    .catch((error) => console.error("Card search could not read the catalog", error))
     .finally(() => {
-      shared.building = null;
+      shared.rebuilding = null;
     });
-  return shared.building;
+  return shared.rebuilding;
+}
+
+function load() {
+  shared.loading ??= readCopy(shared.current?.copiedAt ?? 0)
+    .then(async (copy) => {
+      if (copy) {
+        shared.current = { index: indexOf(copy.source), copiedAt: copy.copiedAt };
+      }
+      if (shared.current) {
+        shared.checkedAt = Date.now();
+      } else {
+        await rebuildCatalogIndex();
+      }
+    })
+    .catch((error) => console.error("Card search could not be loaded", error))
+    .finally(() => {
+      shared.loading = null;
+    });
+  return shared.loading;
+}
+
+/**
+ * For after an answer has been sent: has the catalog ready before anyone has
+ * typed, and replaces a copy from before this version of the site.
+ */
+export async function keepCatalogIndexFresh() {
+  await loadCatalogIndex(READ_TIMEOUT_MS);
+  if (shared.current && isCopyOutdated(shared.current.copiedAt, SITE_BUILT_AT)) {
+    await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+    await rebuildCatalogIndex();
+  }
+  await shared.rebuilding;
 }
 
 /** The catalog ready to be searched. Null when the database is missing or slow to answer. */
 export async function loadCatalogIndex(waitMs = FIRST_WAIT_MS): Promise<CatalogIndex<CatalogPrint> | null> {
   const ready = shared.current;
   if (ready) {
-    if (Date.now() - ready.builtAt > REFRESH_MS) {
-      void refresh();
+    if (Date.now() - shared.checkedAt > REFRESH_MS) {
+      void load();
     }
     return ready.index;
   }
-  await Promise.race([refresh(), new Promise((resolve) => setTimeout(resolve, waitMs).unref?.())]);
+  await Promise.race([load(), new Promise((resolve) => setTimeout(resolve, waitMs).unref?.())]);
   return shared.current?.index ?? null;
 }

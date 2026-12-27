@@ -8,6 +8,8 @@ const OFFICIAL_JP_DATA_FILES = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   output: "standalone",
+  // Tells the card search whether its saved copy is older than this version of the site.
+  env: { SITE_BUILT_AT: String(Date.now()) },
   experimental: {
     // Default dynamic staleTime is 0, so tab switches refetch RSC every time.
     // Reuse the last payload long enough for Home/Dex/Binder/Settings to feel
@@ -19,6 +21,8 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ["@clerk/nextjs"],
   },
   serverExternalPackages: ["better-sqlite3", "@huggingface/transformers", "onnxruntime-node"],
+  // Test photos, which would otherwise make up half of what a server loads to start.
+  outputFileTracingExcludes: { "/*": ["./data/scan-fixtures/**"] },
   outputFileTracingIncludes: {
     // Include the scan visual index globally so serverless/cold routes never
     // miss the 25k-card hash catalog (App Router tracing can miss route-only

@@ -94,18 +94,39 @@ function splitNote(name: string): [string, string] {
   return title ? [title, [...name.matchAll(/\(([^)]*)\)/g)].map(([, note]) => note).join(" ")] : [name, ""];
 }
 
+function remember<T>(work: (text: string) => T) {
+  const known = new Map<string, T>();
+  return (text: string) => {
+    let result = known.get(text);
+    if (result === undefined) {
+      result = work(text);
+      known.set(text, result);
+    }
+    return result;
+  };
+}
+
 const spaced = (words: string[]) => ` ${words.join(" ")} `;
 
 export function buildCatalogIndex<T extends SearchPrint>(prints: T[]): CatalogIndex<T> {
   const vocabulary = new Map<string, number>();
   const wholeNames = new Set<string>();
   const sets = new Map<string, { text: string; count: number; codes: string[] }>();
+  // Most names, numbers and rarities are on many cards, and taking a text apart is the slow part.
+  const wordsOf = remember(plainWords);
+  const titleOf = remember((name: string) => {
+    const [title, note] = splitNote(name);
+    return {
+      words: plainWords(title),
+      noteWords: plainWords(note),
+      // "Team Rocket's Mewtwo" is also about Team Rocket.
+      owners: [...name.matchAll(/([\p{L}]+)['’]s\b/gu)].flatMap(([, owner]) => plainWords(owner)),
+    };
+  });
+  const shortRarity = remember((rarity: string) => RARITY_SHORT.find(([pattern]) => pattern.test(rarity))?.[1] ?? "");
   const entries = prints.map((print): Entry<T> => {
-    // "Team Rocket's Mewtwo" is also about Team Rocket.
-    const owners = [...print.name.matchAll(/([\p{L}]+)['’]s\b/gu)].flatMap(([, owner]) => plainWords(owner));
     // "Pikachu (Base Set)" is a Pikachu. What is in brackets only tells it from the others.
-    const [title, note] = splitNote(print.name);
-    const words = plainWords(title);
+    const { words, noteWords, owners } = titleOf(print.name);
     if (words.length === 1) {
       wholeNames.add(words[0]);
     }
@@ -126,16 +147,21 @@ export function buildCatalogIndex<T extends SearchPrint>(prints: T[]): CatalogIn
       sets.set(setKey, set);
     }
     const number = plainNumber(print.number);
-    const short = RARITY_SHORT.find(([pattern]) => pattern.test(print.rarity))?.[1] ?? "";
     return {
       print,
-      names: spaced([...words, ...owners, ...(JAPANESE.test(print.printed) ? plainWords(print.printed) : [])]),
+      names: spaced([...words, ...owners, ...(JAPANESE.test(print.printed) ? wordsOf(print.printed) : [])]),
       joined: words.join(""),
       sets: set.text,
       setWords: set.count,
       codes: set.codes,
       number,
-      extras: spaced([...plainWords(note), ...plainWords(print.rarity), short, number.match(/^[a-z]+(?=\d)/)?.[0] ?? "", ...plainWords(print.number)]),
+      extras: spaced([
+        ...noteWords,
+        ...wordsOf(print.rarity),
+        shortRarity(print.rarity),
+        number.match(/^[a-z]+(?=\d)/)?.[0] ?? "",
+        ...wordsOf(print.number),
+      ]),
     };
   });
   return { entries, vocabulary, wholeNames };
