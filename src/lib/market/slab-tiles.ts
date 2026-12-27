@@ -1,10 +1,12 @@
 import { isEstimatedGradePrice } from "@/lib/market/grade-row-merge";
-import { psaPopulationSearchHref } from "@/lib/market/population-search";
+import { cgcPopulationSearchHref, psaPopulationSearchHref } from "@/lib/market/population-search";
+import { RAW_GRADE } from "@/lib/market/price-comparison";
 import { usesEnglishParallelPsaPopulation } from "@/lib/psa-population-attribution";
 import type {
   ActiveListing,
   GradedPrice,
   GradingService,
+  MarketQuote,
   PsaPopulationSnapshot,
   SaleRecord,
 } from "@/types/pokemon";
@@ -31,7 +33,8 @@ export type SlabTileGroup = {
   tiles: SlabTile[];
 };
 
-const GRADERS: GradingService[] = ["PSA", "BGS", "CGC", "SGC", "TAG"];
+/** The two with long lists first, so the short ones can share a line after them. */
+const GRADERS: GradingService[] = ["PSA", "CGC", "BGS", "SGC", "TAG"];
 /** "PSA 9.5", "BGS 10 Black". Combined rows such as "PSA+CGC 10" belong to no one grader. */
 const SLAB_GRADE = /^(PSA|BGS|CGC|SGC|TAG) (\d+(?:\.\d+)?)(?: (.+))?$/;
 
@@ -48,8 +51,19 @@ export function isSlabGrade(grade: string) {
   return SLAB_GRADE.test(grade);
 }
 
+/** Whether the tiles already say all this census knows, so it needs no list of its own. */
+export function tilesShowCensus(census: PsaPopulationSnapshot) {
+  return (
+    isPrintCensus(census) &&
+    (census.grades.length > 0 || typeof census.totalCertified === "number") &&
+    census.grades.every(({ grade }) => isSlabGrade(grade))
+  );
+}
+
 type SlabSource = {
   gradedPrices: GradedPrice[];
+  /** Per-marketplace prices, most sales first. They fill grades the price guide lacks. */
+  marketQuotes?: MarketQuote[];
   psaPopulation: PsaPopulationSnapshot;
   recentSales?: SaleRecord[];
 };
@@ -90,6 +104,12 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
     const tile = price.value > 0 ? tileFor(price.grade) : null;
     if (tile) {
       tile[isEstimatedGradePrice(price) ? "estimateUsd" : "priceUsd"] = price.value;
+    }
+  }
+  for (const quote of card.marketQuotes ?? []) {
+    const tile = quote.priceUsd > 0 ? tileFor(quote.grade) : null;
+    if (tile && tile.priceUsd === null) {
+      tile.priceUsd = quote.priceUsd;
     }
   }
   for (const sale of card.recentSales ?? []) {
@@ -134,6 +154,21 @@ export function buildSlabTileGroups(card: SlabSource): SlabTileGroup[] {
   });
 }
 
+/**
+ * The grade a card opens on: the best priced one of the visitor's preferred
+ * grader, otherwise the raw card, otherwise whatever has a price at all.
+ */
+export function openingGrade(groups: SlabTileGroup[], hasRawPrice: boolean, preferred: string) {
+  const bestOf = (tiles: SlabTile[]) => tiles.find((tile) => tile.priceUsd || tile.estimateUsd)?.grade;
+  const own = bestOf(groups.find((group) => group.service === preferred)?.tiles ?? []);
+  return own ?? (hasRawPrice ? RAW_GRADE : bestOf(groups.flatMap((group) => group.tiles))) ?? RAW_GRADE;
+}
+
+/** What a grade is called on screen. */
+export function gradeName(grade: string) {
+  return grade === RAW_GRADE ? "Raw" : grade;
+}
+
 /** The cheapest copy on sale now at this grade, or at any grade when none is chosen. */
 export function findLowestListing(listings: ActiveListing[] | undefined, grade: string | null) {
   return (listings ?? [])
@@ -168,6 +203,7 @@ export function otherPriceSites(query: string) {
     { name: "Collectr", href: onSite("getcollectr.com", query) },
     { name: "Shiny", href: onSite("shiny.com", query) },
     { name: "PSA population", href: psaPopulationSearchHref(query) },
+    { name: "CGC population", href: cgcPopulationSearchHref(query) },
     {
       name: "PriceCharting",
       href: `https://www.pricecharting.com/search-products?${new URLSearchParams({ q: query, type: "prices" })}`,

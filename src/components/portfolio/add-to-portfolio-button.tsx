@@ -190,17 +190,12 @@ export function AddToPortfolioButton({
             Add to portfolio
           </h3>
         </div>
-        <p className="rounded-lg border border-white/10 bg-slate-950/35 px-2 py-1 text-[11px] leading-4 text-slate-300 sm:px-2.5 sm:py-1.5 sm:text-sm sm:leading-5">
-          {selectedGradeMarket ? (
-            <>
-              Ref <ClientPrice amountUsd={selectedGradeMarket} className="font-semibold text-[var(--text)]" />
-            </>
-          ) : holdingType === "Graded" ? (
-            "Slab — cost optional"
-          ) : (
-            "Cost optional"
-          )}
-        </p>
+        {/* The raw price is the headline right above this form. */}
+        {holdingType === "Graded" && selectedGradeMarket ? (
+          <p className="rounded-lg border border-white/10 bg-slate-950/35 px-2 py-1 text-[11px] leading-4 text-slate-300 sm:px-2.5 sm:py-1.5 sm:text-sm sm:leading-5">
+            {grade} <ClientPrice amountUsd={selectedGradeMarket} className="font-semibold text-[var(--text)]" />
+          </p>
+        ) : null}
       </div>
 
       <div className={`flex flex-col gap-2 ${embedded ? "mt-2" : "mt-3 sm:gap-3"}`}>
@@ -288,7 +283,7 @@ export function AddToPortfolioButton({
             Cost USD (optional)
           </span>
           <p className="mt-1 text-[11px] leading-4 text-slate-500">
-            Your typed cost can fill Grade Values. The catalog ref is never copied as a sale.
+            What you paid can help fill in missing grade prices.
             {holdingType === "Graded"
               ? " Cloud-synced graded holdings contribute only anonymous counts to the PokePokedex collection census, never official population."
               : ""}

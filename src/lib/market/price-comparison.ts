@@ -50,7 +50,8 @@ function quoteFromGrade(price: GradedPrice): MarketQuote {
     grade: price.grade,
     priceUsd: price.value,
     basis: isPokeInvestSource(price.source) ? "sales" : "market",
-    ...(price.saleCount ? { saleCount: price.saleCount } : {}),
+    // "Latest sale only": the price is one sale's, however many there were.
+    ...(price.saleCount ? { saleCount: /^latest sale only/i.test(price.warning ?? "") ? 1 : price.saleCount } : {}),
     asOf: price.lastSoldAt ?? "",
     ...(price.sourceUrl ? { url: price.sourceUrl } : {}),
   };
@@ -64,7 +65,7 @@ export type PriceComparison = {
   estimateUsd: number | null;
 };
 
-type ComparedCard = Pick<TcgCard, "gradedPrices" | "marketQuotes">;
+type ComparedCard = Pick<TcgCard, "gradedPrices" | "marketQuotes"> & { marketPriceUsd?: number };
 
 /** What every source says the card is worth at one grade. */
 export function buildPriceComparison(
@@ -98,12 +99,76 @@ export function buildPriceComparison(
   };
 }
 
-const COMPARED_GRADES = [RAW_GRADE, ...Array.from({ length: 10 }, (_, index) => `PSA ${10 - index}`)];
+const quoteDate = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
 
-/** The grades worth offering: raw, then each PSA grade some source has a price for. */
-export function comparableGrades(card: ComparedCard, sales: SaleRecord[]) {
-  return COMPARED_GRADES.filter((grade) => {
-    const { quotes, estimateUsd } = buildPriceComparison(card, sales, grade);
-    return grade === RAW_GRADE || quotes.length > 0 || estimateUsd !== null;
-  });
+export function formatMarketDate(value: string) {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : quoteDate.format(time);
+}
+
+/** "Median of 8 sales · Nov 29, 2026" */
+export function describeQuote(quote: MarketQuote) {
+  const count = quote.saleCount ?? 0;
+  return [
+    quote.basis === "market"
+      ? quote.source === "Cardmarket"
+        ? "European trend price"
+        : "Market price"
+      : count > 1
+        ? `Median of ${count.toLocaleString("en-US")} sales`
+        : count
+          ? "One sale"
+          : "Median of recent sales",
+    formatMarketDate(quote.asOf),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export type PriceAtGrade = {
+  amountUsd: number;
+  /** Where the number comes from, in a few words. */
+  note: string;
+  /** Set when the number is worked out from the raw price, not taken from a sale. */
+  estimate: GradedPrice["estimate"] | null;
+  isEstimate: boolean;
+};
+
+/**
+ * The one price the page gives a grade: the price guide's, else the marketplace
+ * with the most sales, and our own estimate only when neither has one.
+ */
+export function priceAtGrade(card: ComparedCard, grade: string): PriceAtGrade | null {
+  const rows = card.gradedPrices.filter((price) => price.grade === grade && price.value > 0);
+  const real = rows.find((price) => !isEstimatedGradePrice(price));
+  const quote = real
+    ? quoteFromGrade(real)
+    : (card.marketQuotes ?? []).find((stored) => stored.grade === grade && stored.priceUsd > 0);
+  if (!real && grade === RAW_GRADE && (card.marketPriceUsd ?? 0) > 0) {
+    // The page's own headline price, so the raw card never shows two numbers.
+    return { amountUsd: card.marketPriceUsd!, note: "Market price", estimate: null, isEstimate: false };
+  }
+  if (quote) {
+    return {
+      amountUsd: quote.priceUsd,
+      note: real?.warning
+        ? [quote.source, real.warning.replace(/\.$/, ""), formatMarketDate(quote.asOf)].filter(Boolean).join(" · ")
+        : `${quote.source} · ${describeQuote(quote)}`,
+      estimate: null,
+      isEstimate: false,
+    };
+  }
+  return rows.length
+    ? {
+        amountUsd: rows[0].value,
+        note: "Worked out from the raw price. No real sale has been found yet.",
+        estimate: rows[0].estimate ?? null,
+        isEstimate: true,
+      }
+    : null;
 }

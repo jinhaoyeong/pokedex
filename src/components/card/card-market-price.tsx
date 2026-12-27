@@ -87,7 +87,8 @@ export function CardMarketPrice({
           <ClientPrice amountUsd={resolvedAmountUsd} className={className} />
           {resolvedConsensus ? (
             <p className="mt-1.5 text-[11px] leading-5 text-[var(--text-faint)]">
-              {resolvedConsensus.sourceCount} sources / {Math.round(resolvedConsensus.confidenceScore * 100)}%
+              {resolvedConsensus.sourceCount} {resolvedConsensus.sourceCount === 1 ? "source" : "sources"} ·{" "}
+              {Math.round(resolvedConsensus.confidenceScore * 100)}% confidence
             </p>
           ) : null}
           {shouldShowNmSecondary(resolvedAmountUsd, card.nmMarketUsd) ? (

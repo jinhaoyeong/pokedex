@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildSlabTileGroups, findLowestListing, isSlabGrade } from "../src/lib/market/slab-tiles";
-import type { ActiveListing, GradedPrice, PsaPopulationSnapshot, SaleRecord } from "../src/types/pokemon";
+import {
+  buildSlabTileGroups,
+  findLowestListing,
+  isSlabGrade,
+  openingGrade,
+  otherPriceSites,
+  tilesShowCensus,
+} from "../src/lib/market/slab-tiles";
+import type { ActiveListing, GradedPrice, MarketQuote, PsaPopulationSnapshot, SaleRecord } from "../src/types/pokemon";
 
 const price = (grade: string, value: number, extra: Partial<GradedPrice> = {}) =>
   ({ grade, value, populationCount: 0, evidenceType: "guide_snapshot", ...extra }) as GradedPrice;
@@ -32,8 +39,8 @@ test("tiles group counts, real prices and sales by grader, best grade first", ()
     ]),
     [
       ["PSA", 1000, [["10", 760, null], ["9", 240, null]]],
-      ["BGS", null, [["9.5", null, null]]],
       ["CGC", 254, [["10 Pristine", null, 130], ["10", null, 90]]],
+      ["BGS", null, [["9.5", null, null]]],
     ],
   );
 });
@@ -80,4 +87,39 @@ test("the lowest listing follows the chosen grade and needs a link", () => {
   assert.equal(findLowestListing(listings, null)?.priceUsd, 60);
   assert.equal(findLowestListing(listings, "PSA 10")?.priceUsd, 150);
   assert.equal(findLowestListing(listings, "CGC 10"), null);
+});
+
+test("a grade only a marketplace has a price for still gets one on its tile", () => {
+  const quote = (grade: string, source: string, priceUsd: number) =>
+    ({ grade, source, priceUsd, basis: "sales", asOf: "" }) as MarketQuote;
+  const [psa] = buildSlabTileGroups({
+    gradedPrices: [price("PSA 10", 500), price("PSA 9", 60, { evidenceType: "estimate" })],
+    marketQuotes: [quote("PSA 9", "eBay", 70), quote("PSA 9", "Goldin", 90), quote("PSA 10", "eBay", 480), quote("Ungraded", "eBay", 9)],
+    psaPopulation: census({ totalCertified: 5, grades: [{ grade: "PSA 1", count: 5 }] }),
+  });
+  assert.deepEqual(
+    psa.tiles.map((tile) => [tile.label, tile.priceUsd, tile.estimateUsd]),
+    [["10", 500, null], ["9", 70, null], ["1", null, null]],
+  );
+});
+
+test("the page opens on the preferred grader, else the raw card, else any price", () => {
+  const groups = buildSlabTileGroups({
+    gradedPrices: [price("PSA 9", 60), price("CGC 10", 90)],
+    psaPopulation: census({ grades: [{ grade: "PSA 10", count: 1 }] }),
+  });
+  assert.equal(openingGrade(groups, true, "All"), "Ungraded");
+  assert.equal(openingGrade(groups, true, "PSA"), "PSA 9", "a grade with no price is passed over");
+  assert.equal(openingGrade(groups, true, "TAG"), "Ungraded");
+  assert.equal(openingGrade(groups, false, "All"), "PSA 9");
+  assert.equal(openingGrade([], false, "All"), "Ungraded");
+});
+
+test("a count is listed again only when the tiles cannot show it", () => {
+  assert.ok(tilesShowCensus(census({ grades: [{ grade: "PSA 10", count: 1 }] })));
+  assert.ok(tilesShowCensus(census({ totalCertified: 12 })));
+  assert.ok(!tilesShowCensus(census()));
+  assert.ok(!tilesShowCensus(census({ grades: [{ grade: "PSA+CGC 10", count: 1 }] })));
+  assert.ok(!tilesShowCensus(census({ populationKind: "collection", totalCertified: 3 })));
+  assert.ok(otherPriceSites("x").some((site) => site.name === "CGC population"));
 });

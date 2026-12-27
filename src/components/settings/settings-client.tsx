@@ -266,7 +266,7 @@ export function SettingsClient() {
         </SettingsField>
         <SettingsField
           label="Default grade family"
-          hint="Which grader group is selected first on the market panel."
+          hint="Card pages open on this grader's best grade. All and Ungraded open on the raw card."
         >
           <SearchSelect
             name="defaultGradeFamily"

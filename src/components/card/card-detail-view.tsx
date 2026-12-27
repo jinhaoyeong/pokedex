@@ -14,7 +14,12 @@ import { CardMarketPrice } from "@/components/card/card-market-price";
 import { GradedMarketPanel } from "@/components/card/graded-market-panel";
 import { AddToPortfolioButton } from "@/components/portfolio/add-to-portfolio-button";
 import { formatCardDisplayName, formatSetDisplayName, isEnglish } from "@/lib/card-display-name";
-import { inferPrimaryFinish, parseCardFinishId, showCardFinish } from "@/lib/card-finish";
+import {
+  inferPrimaryFinish,
+  parseCardFinishId,
+  shouldShowFinishSwitcher,
+  showCardFinish,
+} from "@/lib/card-finish";
 import { buildSetSearchHref } from "@/lib/set-search-href";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
@@ -25,7 +30,7 @@ function SectionHeading({
 }: {
   eyebrow: string;
   title: string;
-  description: string;
+  description?: string;
 }) {
   return (
     <div className="cd-section-head">
@@ -33,7 +38,7 @@ function SectionHeading({
         <p className="cd-section-eyebrow">{eyebrow}</p>
         <h2 className="cd-section-title">{title}</h2>
       </div>
-      <p className="cd-section-note">{description}</p>
+      {description ? <p className="cd-section-note">{description}</p> : null}
     </div>
   );
 }
@@ -62,19 +67,31 @@ export function CardDetailView({ card }: { card: TcgCard }) {
     displayCard.language !== "en" && displayCard.localizedName && !isEnglish(displayCard.localizedName)
       ? displayCard.localizedName
       : null;
+  // The set's English name is above the title; only its printed name is new here.
+  const printedSet =
+    displayCard.language !== "en" &&
+    displayCard.setLocalizedName &&
+    !isEnglish(displayCard.setLocalizedName)
+      ? displayCard.setLocalizedName
+      : null;
   const setSizeLabel =
     displayCard.setPrintedTotal ?? displayCard.setTotal
       ? `${displayCard.setPrintedTotal ?? "?"}/${displayCard.setTotal ?? displayCard.setPrintedTotal}`
       : "Not listed";
+  // With one finish there is nothing to switch, so it is a fact like the others.
+  const onlyFinish = shouldShowFinishSwitcher(card)
+    ? null
+    : (card.finishMarkets?.find((market) => market.id === selectedFinish) ?? card.finishMarkets?.[0])
+        ?.label;
   const primaryFacts = [
     { label: "Set", value: displayCard.setCode, href: setHref },
     { label: "No.", value: `#${displayCard.collectorNumber}` },
-    { label: "Rarity", value: displayCard.rarity },
+    { label: "Rarity", value: displayCard.rarity || "Not listed" },
     { label: "HP", value: displayCard.hp && displayCard.hp !== "-" ? displayCard.hp : "N/A" },
     { label: "Type", value: typeLabel },
   ];
   const secondaryFacts = [
-    { label: "Artist", value: displayCard.artist },
+    { label: "Artist", value: displayCard.artist || "Not listed" },
     { label: "Stage", value: displayCard.stage ?? "Not listed" },
     {
       label: "Dex",
@@ -82,18 +99,7 @@ export function CardDetailView({ card }: { card: TcgCard }) {
         ? displayCard.dexIds.map((id) => `#${id}`).join(", ")
         : "Not listed",
     },
-    { label: "Set size", value: setSizeLabel },
-    ...(displayCard.language !== "en"
-      ? [
-          { label: "Local set", value: displayCard.setLocalizedName ?? displayCard.setName, quiet: true },
-          { label: "English set", value: displayCard.setEnglishName ?? "Unavailable", quiet: true },
-          {
-            label: "Scan",
-            value: displayCard.imageStatus === "placeholder" ? "Pending" : "Official",
-            quiet: true,
-          },
-        ]
-      : []),
+    onlyFinish ? { label: "Finish", value: onlyFinish } : { label: "Set size", value: setSizeLabel },
   ];
   const mobileSummary = [
     displayCard.setCode,
@@ -105,14 +111,14 @@ export function CardDetailView({ card }: { card: TcgCard }) {
     .filter(Boolean)
     .join(" · ");
   const showAttacks = Boolean(card.attacks?.length);
-  const legalityItems = [
-    { label: "Standard", active: card.legalities?.standard },
-    { label: "Expanded", active: card.legalities?.expanded },
-  ];
+  const legalFormats = [
+    card.legalities?.standard ? "Standard" : null,
+    card.legalities?.expanded ? "Expanded" : null,
+  ].filter(Boolean);
 
   return (
     <CardGradingMarketProvider key={`${card.slug}:${selectedFinish}`} card={displayCard}>
-      <main className="app-main app-frame card-detail-main flex w-full flex-col gap-8 pb-8 sm:gap-10 sm:pb-10">
+      <main className="app-main app-frame card-detail-main flex w-full flex-col">
         <nav
           aria-label="Card detail breadcrumb"
           className="card-detail-breadcrumb flex flex-wrap items-center gap-2 text-sm font-bold text-slate-300 sm:gap-3"
@@ -162,15 +168,17 @@ export function CardDetailView({ card }: { card: TcgCard }) {
                   <Link href={setHref}>{displaySetName}</Link> / {card.languageLabel}
                 </p>
                 <h1 className="cd-title">{displayName}</h1>
-                {printedName ? <p className="cd-subtitle">Printed name: {printedName}</p> : null}
+                {printedName ? (
+                  <p className="cd-subtitle">
+                    Printed name: {printedName}
+                    {printedSet ? ` (${printedSet})` : null}
+                  </p>
+                ) : null}
               </div>
 
               <div className="cd-record">
                 <div className="cd-record-head">
-                  <div className="min-w-0">
-                    <p className="cd-fact-label">Catalog record</p>
-                    <p className="cd-record-note">Identity and print details</p>
-                  </div>
+                  <p className="cd-fact-label">Print details</p>
                   <CardDataConfidence card={card} compact />
                 </div>
                 <CardDetailFacts
@@ -180,7 +188,6 @@ export function CardDetailView({ card }: { card: TcgCard }) {
                 />
                 <CardFinishSwitcher
                   card={card}
-                  liveCard={displayCard}
                   selected={selectedFinish}
                   onSelect={setSelectedFinish}
                 />
@@ -191,12 +198,10 @@ export function CardDetailView({ card }: { card: TcgCard }) {
               <div className="cd-market-head">
                 <div>
                   <p className="cd-fact-label">Raw market value</p>
-                  <p className="cd-market-note">
-                    {displayCard.finish ? "Selected print finish" : "Live blended estimate"}
-                  </p>
+                  <p className="cd-market-note">Ungraded copy</p>
                 </div>
                 <a href="#market-intelligence" className="cd-market-link">
-                  Analytics
+                  See grades
                 </a>
               </div>
 
@@ -220,28 +225,23 @@ export function CardDetailView({ card }: { card: TcgCard }) {
           <SectionHeading
             eyebrow="Market intelligence"
             title="Price, grades and population"
-            description="Compare the raw market, graded values, sold evidence, price movement and certification counts in one workspace."
+            description="Pick a grade to see its price, chart, sources and sales."
           />
-          <GradedMarketPanel key={`${displayCard.slug}:${selectedFinish}`} card={displayCard} liveMarketPrefetched />
+          <GradedMarketPanel key={`${displayCard.slug}:${selectedFinish}`} card={displayCard} />
         </section>
 
         <section className="space-y-4 sm:space-y-5">
           <SectionHeading
             eyebrow="Card record"
-            title="Gameplay and provenance"
-            description="Printed attacks, format legality and the catalog sources used to identify this exact card."
+            title="Gameplay and sources"
           />
 
-          <div className="mx-grid cd-record-grid">
-            <section className="sheet mx-sheet">
-              <header className="sheet-band">
-                <h2 className="sheet-band-title">Attacks</h2>
-                <p className="sheet-meta">
-                  <span>{showAttacks ? `${card.attacks!.length} listed` : "None listed"}</span>
-                </p>
-              </header>
-
-              {showAttacks ? (
+          <div className={showAttacks ? "mx-pair mx-pair--even" : undefined}>
+            {showAttacks ? (
+              <section className="sheet mx-sheet">
+                <header className="sheet-band">
+                  <h2 className="sheet-band-title">Attacks</h2>
+                </header>
                 <div className="cd-attacks">
                   {card.attacks!.map((attack) => (
                     <article
@@ -263,36 +263,21 @@ export function CardDetailView({ card }: { card: TcgCard }) {
                     </article>
                   ))}
                 </div>
-              ) : (
-                <div className="mx-empty">
-                  <p className="mx-empty-note">
-                    This catalog record does not list printed attacks.
-                  </p>
-                </div>
-              )}
-            </section>
+              </section>
+            ) : null}
 
             <section className="sheet mx-sheet">
               <header className="sheet-band">
                 <h2 className="sheet-band-title">Catalog notes</h2>
               </header>
-
-              <dl className="mx-evidence mx-evidence--pair">
-                {legalityItems.map((item) => (
-                  <div key={item.label}>
-                    <dt>{item.label}</dt>
-                    <dd className={item.active ? "cd-legal-yes" : "cd-legal-no"}>
-                      {item.active ? "Legal" : "Not listed"}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-
-              <div className="mx-comps-head">
-                <p className="mx-label">Identity sources</p>
-              </div>
-
               <ul className="cd-sources">
+                <li className="cd-source">
+                  <p className="cd-source-name">
+                    {legalFormats.length
+                      ? `Legal in ${legalFormats.join(" and ")}`
+                      : "Not listed as legal in Standard or Expanded"}
+                  </p>
+                </li>
                 {card.sources.slice(0, 4).map((source, index) => (
                   <li key={`${source.source}-${index}`} className="cd-source">
                     <p className="cd-source-name">{source.source}</p>

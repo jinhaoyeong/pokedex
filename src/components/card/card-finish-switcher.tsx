@@ -8,40 +8,16 @@ export function CardFinishSwitcher({
   card,
   selected,
   onSelect,
-  liveCard,
 }: {
   card: TcgCard;
   selected: CardFinishId;
   onSelect: (finish: CardFinishId) => void;
-  liveCard?: TcgCard;
 }) {
   const finishes = card.finishMarkets ?? [];
 
-  if (!finishes.length) {
+  if (!shouldShowFinishSwitcher(card)) {
     return null;
   }
-
-  if (!shouldShowFinishSwitcher(card)) {
-    const identified = finishes.find((finish) => finish.id === selected) ?? finishes[0];
-
-    return (
-      <div className="mt-3">
-        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-          Print finish
-        </p>
-        <p className="mt-1.5 text-sm font-semibold text-slate-200">
-          {identified.label}
-        </p>
-        <p className="mt-1 text-xs leading-5 text-slate-400">
-          Identified automatically. This print is not sold as non-holo or reverse holo.
-        </p>
-      </div>
-    );
-  }
-
-  const selectedLive = liveCard?.finish === selected ? liveCard : null;
-  const lastSold = selectedLive?.recentSales?.[0];
-  const popTotal = selectedLive?.psaPopulation?.totalCertified;
 
   return (
     <div className="mt-3">
@@ -71,18 +47,6 @@ export function CardFinishSwitcher({
           );
         })}
       </div>
-      <p className="mt-1.5 text-xs leading-5 text-slate-400">
-        {popTotal ? `Pop ${popTotal.toLocaleString()}` : null}
-        {popTotal && lastSold ? " · " : null}
-        {lastSold ? (
-          <>
-            Last sold <ClientPrice amountUsd={lastSold.price} /> ({lastSold.date})
-          </>
-        ) : null}
-        {popTotal || lastSold
-          ? null
-          : "Price, population, and last sold stay on the selected finish instead of mixing holo and reverse markets."}
-      </p>
     </div>
   );
 }

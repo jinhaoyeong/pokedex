@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { isOnlyFirstEdition, marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
-import { buildPriceComparison, comparableGrades, marketplaceQuotes } from "../src/lib/market/price-comparison";
+import { buildPriceComparison, marketplaceQuotes, priceAtGrade } from "../src/lib/market/price-comparison";
 import {
   cardsOfTcgplayerGroup,
   groupSetCode,
@@ -50,7 +50,33 @@ test("each source is compared once per grade, cheapest first", () => {
 
   const nine = buildPriceComparison(card, [], "PSA 9");
   assert.deepEqual([nine.quotes.length, nine.estimateUsd], [0, 300]);
-  assert.deepEqual(comparableGrades(card, []), ["Ungraded", "PSA 10", "PSA 9"]);
+});
+
+test("a grade has one price: a real one if any source has it, else the estimate", () => {
+  const card = {
+    marketPriceUsd: 100,
+    gradedPrices: [
+      price("PSA 10", 900, { source: "PokeInvest", saleCount: 8, lastSoldAt: "2026-11-29" }),
+      price("PSA 9", 300, { evidenceType: "estimate" }),
+      price("PSA 8", 200, { evidenceType: "estimate" }),
+      price("TAG 7", 60, { source: "PokeInvest", saleCount: 2, warning: "Latest sale only, too few for a median." }),
+    ],
+    marketQuotes: [
+      quote("Cardmarket", 90),
+      quote("eBay", 280, { grade: "PSA 9", basis: "sales", saleCount: 3, asOf: "2026-12-20" }),
+      quote("Goldin", 310, { grade: "PSA 9", basis: "sales", saleCount: 1 }),
+    ],
+  };
+  const at = (grade: string) => {
+    const found = priceAtGrade(card, grade);
+    return found && [found.amountUsd, found.note, found.isEstimate];
+  };
+  assert.deepEqual(at("PSA 10"), [900, "PokeInvest · Median of 8 sales · Nov 29, 2026", false]);
+  assert.deepEqual(at("PSA 9"), [280, "eBay · Median of 3 sales · Dec 20, 2026", false]);
+  assert.deepEqual(at("TAG 7"), [60, "PokeInvest · Latest sale only, too few for a median", false]);
+  assert.deepEqual([at("PSA 8")?.[0], at("PSA 8")?.[2]], [200, true]);
+  assert.deepEqual(at("Ungraded")?.[0], 100, "the raw price is the page's own headline");
+  assert.equal(at("PSA 1"), null);
 });
 
 test("a marketplace's price is the median of what sold there", () => {
