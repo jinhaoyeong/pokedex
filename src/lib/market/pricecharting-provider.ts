@@ -406,6 +406,15 @@ export function extractPriceChartingVgpcObject(
   return extractVgpcObjectLiteral(html, key);
 }
 
+/** Where the table row or text line around a position starts, so cutting there keeps all of it. */
+function rowStart(html: string, position: number) {
+  const from = Math.max(0, position - 2_000);
+  const before = html.slice(from, position).toLowerCase();
+  const row = before.lastIndexOf("<tr");
+  const isOpen = row >= 0 && row > before.lastIndexOf("</tr");
+  return from + (isOpen ? row : before.lastIndexOf("\n") + 1);
+}
+
 function soldListingsSlice(html: string) {
   const markers = ["Sold Listings", "completed sales", "js-completed-sales", "Recent Sales"];
   let start = -1;
@@ -416,7 +425,9 @@ function soldListingsSlice(html: string) {
     }
   }
   if (start < 0) {
-    start = html.search(/\d{4}-\d{2}-\d{2}/);
+    // The first date belongs to the first sale, whose row starts a little earlier.
+    const firstDate = html.search(/\d{4}-\d{2}-\d{2}/);
+    start = firstDate < 0 ? -1 : rowStart(html, firstDate);
   }
   if (start < 0) {
     return html.length > 180_000 ? "" : html;

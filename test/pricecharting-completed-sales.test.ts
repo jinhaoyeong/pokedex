@@ -138,6 +138,25 @@ test("English completed-sale parsing remains unchanged as a control", () => {
   assert.equal(result.rejectedReasonCounts.identity_language_mismatch, 1);
 });
 
+test("the first sale is kept on pages without a sold-listings heading, as a table or as text", () => {
+  const sales = (page: string) =>
+    parsePriceChartingPublicPageSalesDetailed(page, JAPANESE_SOURCE_URL, japaneseIdentity).sales.map(
+      (sale) => `${sale.date} $${sale.price}`,
+    );
+  const title = "Mega Gengar ex #230 Japanese M2A";
+  const row = (date: string, price: number) =>
+    `<TR><td class="date">${date}</td><td class="title"><a href="https://www.ebay.com/itm/1">${title}</a></td><td>eBay</td><td><span class="js-price">$${price}</span></td></TR>`;
+  const line = (date: string, price: number) =>
+    `| ${date} | | [${title}](https://www.ebay.com/itm/1) [eBay] | $${price} |`;
+  const expected = ["2026-07-18 $20", "2026-07-15 $10"];
+
+  // An earlier, finished table must not be mistaken for the sale's own row.
+  const table = `<table><tr><td>Prices</td></tr></table><table>${row("2026-07-18", 20)}${row("2026-07-15", 10)}</table>`;
+  assert.deepEqual(sales(table), expected);
+  assert.deepEqual(sales(`Mega Gengar ex\n${line("2026-07-18", 20)}\n${line("2026-07-15", 10)}`), expected);
+  assert.deepEqual(sales(`${line("2026-07-18", 20)}\n${line("2026-07-15", 10)}`), expected);
+});
+
 test("sold-comp hygiene rejects signed, metal promo, and cracked slab titles", () => {
   const identity = buildMarketCardIdentity({
     language: "en",
