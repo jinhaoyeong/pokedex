@@ -9,6 +9,7 @@ import { withKnownFinishes, type CatalogPrice } from "@/lib/market/catalog-marke
 import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   isCardLookupDue,
+  isLookingUp,
   joinCardLookup,
   LOOKUP_WAIT_MS,
   lookUpCard,
@@ -130,7 +131,7 @@ export async function withStoredMarket(
           return finished(new Map([...snapshots, [card.slug, found]]));
         }
         // Still running means its answer is on the way, so nothing is guessed yet.
-        return (await isCardLookupDue(card, stored, { hasPrice }))
+        return isLookingUp(card, stored)
           ? { card: await applyMarketSnapshotToCard(bare, snapshots, daily), complete: false }
           : finished(snapshots);
       },
@@ -232,7 +233,7 @@ export async function lookUpFinish(
   const latest = looked ? await answer(new Map([...rows, [print.card.slug, looked]])) : stored;
   const finished = await readFinish(latest!.priced, latest!.market, rows);
   // Still running means real grades are on the way, so none are guessed.
-  const isRunning = print.isLookupDue && !looked && (await isCardLookupDue(print.card, rows.get(print.card.slug), { hasPrice: true }));
+  const isRunning = print.isLookupDue && !looked && isLookingUp(print.card, rows.get(print.card.slug));
   return {
     complete: !isRunning,
     market: printMarketOf(

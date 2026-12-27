@@ -6,6 +6,9 @@ import type { CardFinishId, PrintMarket, TcgCard } from "@/types/pokemon";
 
 /** A little over the server's own limit. */
 const TIMEOUT_MS = 4_000;
+/** A lookup that outlasts the server's limit carries on there, and the next request joins it. */
+const ATTEMPTS = 3;
+const PAUSE_MS = 400;
 
 type Answers = Record<string, PrintMarket | null>;
 
@@ -30,13 +33,29 @@ export function useFinishMarket(card: TcgCard, finish: CardFinishId) {
         setAnswers((current) => ({ ...current, [key]: market }));
       }
     };
-    fetch(`/api/cards/${encodeURIComponent(card.slug)}/finish?finish=${finish}`, {
-      cache: "no-store",
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)]),
-    })
-      .then(async (response) => (response.ok ? ((await response.json()) as { market?: PrintMarket }) : {}))
-      .then(({ market }) => settle(market ?? null))
-      .catch(() => settle(null));
+    const ask = async () => {
+      const response = await fetch(`/api/cards/${encodeURIComponent(card.slug)}/finish?finish=${finish}`, {
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+      });
+      if (response.status === 404) {
+        return { complete: true };
+      }
+      return response.ok ? ((await response.json()) as { market?: PrintMarket; complete: boolean }) : null;
+    };
+    const askUntilComplete = async () => {
+      let market: PrintMarket | null = null;
+      for (let attempt = 1; attempt <= ATTEMPTS && !controller.signal.aborted; attempt += 1) {
+        const answer = await ask().catch(() => null);
+        market = answer?.market ?? market;
+        if (answer?.complete) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+      }
+      settle(market);
+    };
+    void askUntilComplete();
     return () => controller.abort();
   }, [card.slug, finish, isLoading, key]);
 

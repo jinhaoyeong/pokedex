@@ -221,6 +221,7 @@ export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
                   key={`${displayCard.slug}:${selectedFinish}`}
                   card={displayCard}
                   prefetchEnriched
+                  isLoading={isFinishLoading}
                   className="headline-market-price figure-mono"
                 />
               </div>

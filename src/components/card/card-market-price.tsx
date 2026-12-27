@@ -6,18 +6,26 @@ import { ClientPrice } from "@/components/client-price";
 import { useManagedCardGradingMarket } from "@/components/card/card-grading-market-context";
 import { buildGradingMarketParams } from "@/lib/grading-market-params";
 import { getHeadlineMarketPriceUsd } from "@/lib/localized-set-market";
+import { priceAtGrade, RAW_GRADE } from "@/lib/market/price-comparison";
 import { shouldShowNmSecondary } from "@/lib/price/priced-payload";
 import type { PriceConsensus, TcgCard } from "@/types/pokemon";
+
+/** The same number the raw tile shows, which can come from sales alone. */
+const rawPriceUsd = (card: TcgCard) =>
+  getHeadlineMarketPriceUsd(card) || (priceAtGrade(card, RAW_GRADE)?.amountUsd ?? 0);
 
 export function CardMarketPrice({
   card,
   className,
   prefetchEnriched = false,
+  isLoading = false,
   managedMarket,
 }: {
   card: TcgCard;
   className?: string;
   prefetchEnriched?: boolean;
+  /** The chosen finish is still being looked up. */
+  isLoading?: boolean;
   managedMarket?: {
     amountUsd: number;
     consensus?: PriceConsensus;
@@ -25,7 +33,8 @@ export function CardMarketPrice({
 }) {
   const sharedMarket = useManagedCardGradingMarket();
   const usesManagedMarket = Boolean(managedMarket || sharedMarket || prefetchEnriched);
-  const [amountUsd, setAmountUsd] = useState(() => getHeadlineMarketPriceUsd(card));
+  const [ownAmountUsd, setAmountUsd] = useState(() => getHeadlineMarketPriceUsd(card));
+  const amountUsd = usesManagedMarket ? rawPriceUsd(card) : ownAmountUsd;
   const [consensus, setConsensus] = useState<PriceConsensus | undefined>(card.priceConsensus);
 
   const resolvedAmountUsd =
@@ -35,12 +44,14 @@ export function CardMarketPrice({
       : null) ??
     amountUsd;
   const resolvedConsensus =
-    managedMarket?.consensus ?? sharedMarket?.priceConsensus ?? consensus;
+    managedMarket?.consensus ??
+    sharedMarket?.priceConsensus ??
+    (usesManagedMarket ? card.priceConsensus : consensus);
   const hasResolvedPrice = Number.isFinite(resolvedAmountUsd) && resolvedAmountUsd > 0;
   const isResolvingMarket = Boolean(
     prefetchEnriched &&
       !hasResolvedPrice &&
-      (sharedMarket?.isLoadingCore || sharedMarket?.isLoadingFull),
+      (isLoading || sharedMarket?.isLoadingCore || sharedMarket?.isLoadingFull),
   );
 
   useEffect(() => {

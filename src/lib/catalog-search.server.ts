@@ -168,29 +168,35 @@ async function buildIndex(): Promise<CatalogIndex<CatalogPrint> | null> {
   );
 }
 
-let current: { index: CatalogIndex<CatalogPrint>; builtAt: number } | null = null;
-let building: Promise<void> | null = null;
+type Shared = {
+  current: { index: CatalogIndex<CatalogPrint>; builtAt: number } | null;
+  building: Promise<void> | null;
+};
+
+/** One copy for the whole server: pages and API routes each load their own copy of this file. */
+const shared: Shared = ((globalThis as { catalogSearch?: Shared }).catalogSearch ??= { current: null, building: null });
 
 function refresh() {
-  building ??= buildIndex()
+  shared.building ??= buildIndex()
     .then((index) => {
-      current = index ? { index, builtAt: Date.now() } : current;
+      shared.current = index ? { index, builtAt: Date.now() } : shared.current;
     })
     .catch((error) => console.error("Card search could not read the catalog", error))
     .finally(() => {
-      building = null;
+      shared.building = null;
     });
-  return building;
+  return shared.building;
 }
 
 /** The catalog ready to be searched. Null when the database is missing or slow to answer. */
 export async function loadCatalogIndex(waitMs = FIRST_WAIT_MS): Promise<CatalogIndex<CatalogPrint> | null> {
-  if (current) {
-    if (Date.now() - current.builtAt > REFRESH_MS) {
+  const ready = shared.current;
+  if (ready) {
+    if (Date.now() - ready.builtAt > REFRESH_MS) {
       void refresh();
     }
-    return current.index;
+    return ready.index;
   }
   await Promise.race([refresh(), new Promise((resolve) => setTimeout(resolve, waitMs).unref?.())]);
-  return (current as { index: CatalogIndex<CatalogPrint> } | null)?.index ?? null;
+  return shared.current?.index ?? null;
 }

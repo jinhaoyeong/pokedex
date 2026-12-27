@@ -5,7 +5,7 @@ import path from "node:path";
 import test, { after, beforeEach, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { lookUpTilePrices } from "../src/lib/market/live-market-lookup.server";
+import { isLookingUp, lookUpTilePrices } from "../src/lib/market/live-market-lookup.server";
 import { openMarketSnapshotDb, readSnapshots } from "../src/lib/market/market-snapshot-store.server";
 import { withStoredMarket } from "../src/lib/market/stored-card-market.server";
 import type { TcgCard } from "../src/types/pokemon";
@@ -193,6 +193,8 @@ test("a slow first lookup stops holding the page at its limit, guesses nothing, 
   assert.ok(Date.now() - startedAt < 450, "neither the prices nor the missing facts may hold the page longer");
   assert.equal(shown.complete, false);
   assert.deepEqual(slabRows(shown.card), []);
+  // The page waits for as long as this says so, even when the lookup spent the last call allowed.
+  assert.equal(isLookingUp(card, undefined), true);
 
   let next = await withStoredMarket(card);
   for (let tries = 0; next.lookUp && tries < 40; tries += 1) {
@@ -200,6 +202,7 @@ test("a slow first lookup stops holding the page at its limit, guesses nothing, 
     next = await withStoredMarket(card);
   }
   assert.equal(next.lookUp, undefined);
+  assert.equal(isLookingUp(card, undefined), false);
   assert.ok(slabRows(next.card).some((price) => price.grade === "PSA 10" && price.value === 500));
 });
 

@@ -488,6 +488,12 @@ export async function lookUpCard(
   return withinWait(work, waitMs);
 }
 
+/** Whether a card's lookup is still at work here. It may already have spent the last call allowed. */
+export function isLookingUp(card: TcgCard, stored: StoredSnapshot | undefined) {
+  const target = targetFromCard(stored?.card ?? card);
+  return Boolean(target && inFlight.has(target.slug));
+}
+
 /** Lets a follow-up request wait for a lookup its page started but could not wait for. */
 export async function joinCardLookup(slug: string | null | undefined, waitMs = LOOKUP_WAIT_MS) {
   const work = slug ? inFlight.get(slug) : undefined;

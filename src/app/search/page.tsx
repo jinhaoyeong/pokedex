@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { Suspense } from "react";
 
 import { DexHero } from "@/components/search/dex-hero-slab";
@@ -13,6 +14,7 @@ import {
   parseSearchPageParams,
   SearchResultsSection,
 } from "@/components/search/search-results-section";
+import { loadCatalogIndex } from "@/lib/catalog-search.server";
 import { getStaticMarketPool, getStaticTrendingSearchResponse } from "@/lib/preview-cards";
 import { getSnapshotTrendingResponse } from "@/lib/market/market-snapshot-overlay.server";
 import { CARD_LANGUAGE_FILTERS } from "@/lib/search-constants";
@@ -38,6 +40,8 @@ export default async function SearchPage({
 }) {
   const params = await searchParams;
   const { query, setFilter, page, language, sort, edition } = parseSearchPageParams(params);
+  // Reading the whole catalog takes a few seconds the first time, so it starts before anyone has typed.
+  after(() => loadCatalogIndex());
   const resultsKey = `${language}:${setFilter}:${query}:${sort}:${edition}:${page}`;
   // Bundled static pool only — the hero must never wait on a live search.
   const scannerCards = getStaticMarketPool().slice(0, 4);
