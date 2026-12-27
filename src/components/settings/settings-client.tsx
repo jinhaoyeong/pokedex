@@ -6,6 +6,7 @@ import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useCurrency } from "@/components/currency-provider";
 import { SearchSelect } from "@/components/search/search-select";
 import { CARD_LANGUAGE_FILTERS } from "@/lib/search-constants";
+import type { SupportedCurrency } from "@/types/pokemon";
 import {
   clearAllLocalAppData,
   clearBinderData,
@@ -58,6 +59,14 @@ const GRADE_FAMILY_OPTIONS: GradeFamilyFilter[] = [
 ];
 
 const BINDER_SERVICES: BinderGradingService[] = ["PSA", "BGS", "CGC", "SGC", "TAG"];
+
+const CURRENCY_LABELS: Record<SupportedCurrency, string> = {
+  USD: "US Dollar",
+  EUR: "Euro",
+  GBP: "British Pound",
+  JPY: "Japanese Yen",
+  MYR: "Malaysian Ringgit",
+};
 
 function formatTimestamp(value: string | null) {
   if (!value) {
@@ -125,7 +134,7 @@ function SettingsField({
 export function SettingsClient() {
   const router = useRouter();
   const importInputRef = useRef<HTMLInputElement>(null);
-  const { currency, ratesUpdatedAt } = useCurrency();
+  const { currency, ratesUpdatedAt, setCurrency, supportedCurrencies } = useCurrency();
   const settings = useSyncExternalStore(subscribeToSettings, readSettings, () => DEFAULT_APP_SETTINGS);
   const [status, setStatus] = useState("");
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -347,8 +356,26 @@ export function SettingsClient() {
 
       <SettingsSection
         title="Display currency"
-        description="Currency is stored locally in your browser. Exchange rates are cached for faster loading."
+        description="Prices across Dex, card pages, and Binder use this currency. The choice is stored in this browser."
       >
+        <SettingsField
+          label="Currency"
+          hint="Applies immediately to market prices and portfolio totals."
+        >
+          <SearchSelect
+            name="displayCurrency"
+            ariaLabel="Display currency"
+            value={currency}
+            options={supportedCurrencies.map((item) => ({
+              value: item,
+              label: `${item} · ${CURRENCY_LABELS[item]}`,
+            }))}
+            onChange={(value) => {
+              setCurrency(value as SupportedCurrency);
+              setStatusMessage(`Currency set to ${value}`);
+            }}
+          />
+        </SettingsField>
         <div className={SETTINGS_INFO_BOX_CLASS}>
           <p>
             Current display currency: <strong>{currency}</strong>
@@ -373,12 +400,12 @@ export function SettingsClient() {
             type="button"
             onClick={() => {
               clearCurrencyPreference();
-              setStatusMessage("Currency reset to USD");
+              setStatusMessage("Currency reset to MYR");
               router.refresh();
             }}
             className="btn btn-ghost btn-sm"
           >
-            Reset currency to USD
+            Reset currency to MYR
           </button>
         </div>
       </SettingsSection>

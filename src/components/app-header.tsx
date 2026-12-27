@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { CurrencySelector } from "@/components/currency-selector";
 import { BrandLogo } from "@/components/icons/brand-logo";
 
 const ClerkHeaderAuthControls = dynamic(
@@ -57,10 +56,10 @@ export function AppHeader({ clerkEnabled }: { clerkEnabled: boolean }) {
   const desktopNavLinks = navItems.map((item) => <HeaderNavLink key={item.href} href={item.href} label={item.label} isActive={isNavItemActive(pathname, item.matches)} />);
   // On a phone this app is a tab bar and a set of screens, and a chrome bar
   // repeating the app's own name above every one of them is the row an iOS
-  // app spends on a title instead. Home keeps it — that is where the brand,
-  // the currency picker and Sign In have somewhere to be — and every other
-  // screen gets the height back. Desktop is untouched; the attribute only
-  // drives the phone rules in layout-and-features.css.
+  // app spends on a title instead. Home keeps it — that is where the brand
+  // and Sign In have somewhere to be — and every other screen gets the
+  // height back. Desktop is untouched; the attribute only drives the phone
+  // rules in layout-and-features.css.
   const isHome = pathname === "/";
 
   return (
@@ -70,8 +69,8 @@ export function AppHeader({ clerkEnabled }: { clerkEnabled: boolean }) {
           <Link href="/" className="header-brand-link group flex min-w-0 items-center gap-2.5 text-white"><BrandLogo className="brand-logo h-7 w-7 shrink-0 sm:h-8 sm:w-8" /><span className="brand-title site-wordmark block text-base sm:text-lg">PokePokedex</span></Link>
         </div>
         <nav aria-label="Primary navigation" className="site-nav header-center-nav hidden min-w-max items-center justify-center gap-7 sm:flex sm:justify-self-center">{desktopNavLinks}</nav>
-        <div className="header-end-actions hidden items-center justify-end gap-3 sm:flex sm:justify-self-end"><CurrencySelector />{clerkEnabled ? <ClerkHeaderAuthControls /> : null}</div>
-        <div className="mobile-header-actions sm:hidden">{clerkEnabled ? <ClerkHeaderAuthControls mobile /> : null}<div className="mobile-currency-slot"><CurrencySelector /></div></div>
+        <div className="header-end-actions hidden items-center justify-end gap-3 sm:flex sm:justify-self-end">{clerkEnabled ? <ClerkHeaderAuthControls /> : null}</div>
+        {clerkEnabled ? <div className="mobile-header-actions sm:hidden"><ClerkHeaderAuthControls mobile /></div> : null}
       </div>
     </header>
   );
