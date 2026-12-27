@@ -84,7 +84,12 @@ function marketFor(card: TcgCard, stored?: SnapshotMarket | null, daily?: Catalo
     stored &&
     finishListing(stored.finish) === finishListing(card.finish) &&
     !card.finishMarkets?.some((sold) => isSameFinish(sold.id, stored.finish));
-  return market ?? (isMislabelled ? { ...stored, finish: card.finish! } : null);
+  // What a seller asks never stands in for a price somebody paid.
+  return market && !(market.isAsking && isMislabelled)
+    ? market
+    : isMislabelled
+      ? { ...stored, finish: card.finish! }
+      : null;
 }
 
 /**

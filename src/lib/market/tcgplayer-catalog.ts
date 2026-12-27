@@ -20,6 +20,8 @@ export type TcgplayerPrice = {
   productId: number;
   subTypeName: string;
   marketPrice?: number | null;
+  lowPrice?: number | null;
+  midPrice?: number | null;
 };
 
 export type CatalogPrint = {
@@ -421,6 +423,27 @@ export function withoutReplacedCards<T extends { cardId: string; setId: string; 
 export type FinishPrices = Partial<Record<CardFinishId, number>>;
 
 /** Market prices per product and finish, in dollars. */
+/** One seller can ask for anything, so above this a second one has to be selling the card too. */
+const LONE_ASK_USD = 25;
+
+/**
+ * What the cheapest seller asks, for products that have not sold lately and so
+ * have no market price in any finish.
+ */
+export function readTcgplayerAsks(rows: TcgplayerPrice[]): Map<number, FinishPrices> {
+  const sold = new Set(rows.filter((row) => (row.marketPrice ?? 0) > 0).map((row) => row.productId));
+  const asks = new Map<number, FinishPrices>();
+  for (const row of rows) {
+    const finish = parseCardFinishId(row.subTypeName);
+    const low = row.lowPrice ?? 0;
+    const hasSeveralSellers = (row.midPrice ?? 0) > low;
+    if (finish && low > 0 && !sold.has(row.productId) && (low <= LONE_ASK_USD || hasSeveralSellers)) {
+      asks.set(row.productId, { ...asks.get(row.productId), [finish]: low });
+    }
+  }
+  return asks;
+}
+
 export function readTcgplayerPrices(rows: TcgplayerPrice[]): Map<number, FinishPrices> {
   const prices = new Map<number, FinishPrices>();
   for (const row of rows) {

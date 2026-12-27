@@ -4,6 +4,7 @@ import { cronAuthorized } from "@/lib/cron-auth.server";
 import { fillSlabData } from "@/lib/market/live-market-lookup.server";
 import { hasPokeInvestKey } from "@/lib/market/pokeinvest-provider";
 import { fillSlabDataWithKey } from "@/lib/market/slab-key-fill.server";
+import { sweepSlabSummaries } from "@/lib/market/slab-sweep.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,13 +25,19 @@ export async function GET(request: Request) {
     return NextResponse.json({ skipped: "Too early in the day" });
   }
 
-  try {
-    const fill = hasPokeInvestKey() ? fillSlabDataWithKey : fillSlabData;
-    const result = await fill({ forMs: WORK_MS });
-    console.info("fill-slabs cron", result);
-    return NextResponse.json(result);
-  } catch (error) {
-    console.error("fill-slabs cron failed", error);
-    return NextResponse.json({ error: "Slab fill failed" }, { status: 500 });
-  }
+  const startedAt = Date.now();
+  const failed = (what: string) => (error: unknown) => {
+    console.error(`${what} failed`, error);
+    return null;
+  };
+  const hasKey = hasPokeInvestKey();
+  const filled = await (hasKey ? fillSlabDataWithKey : fillSlabData)({ forMs: WORK_MS }).catch(
+    failed("The slab fill"),
+  );
+  // With a key the day's free searches are left over, and each answers for many cards at once.
+  const swept = hasKey
+    ? await sweepSlabSummaries({ forMs: startedAt + WORK_MS - Date.now() }).catch(failed("The PSA sweep"))
+    : null;
+  console.info("fill-slabs cron", { filled, swept });
+  return NextResponse.json({ filled, swept }, { status: filled || swept ? 200 : 500 });
 }

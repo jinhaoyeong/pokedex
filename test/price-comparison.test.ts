@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isOnlyFirstEdition, marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
+import { catalogAsks, isOnlyFirstEdition, marketFromCatalogPrice, withCatalogHistory } from "../src/lib/market/catalog-market";
+import { ASKING_PRICE_NOTE } from "../src/lib/market/market-price-note";
 import { buildPriceComparison, marketplaceQuotes, priceAtGrade } from "../src/lib/market/price-comparison";
+import { extractTrustedCatalogRawPrices } from "../src/lib/market/slab-estimate-v1";
 import {
   cardsOfTcgplayerGroup,
   groupSetCode,
   indexPrints,
   matchTcgplayerGroup,
+  readTcgplayerAsks,
   readTcgplayerPrices,
   type TcgplayerProduct,
 } from "../src/lib/market/tcgplayer-catalog";
@@ -234,4 +237,36 @@ test("only market prices of known finishes are read", () => {
     { productId: 11, subTypeName: "Reverse Holofoil", marketPrice: null },
   ] as Parameters<typeof readTcgplayerPrices>[0];
   assert.deepEqual(readTcgplayerPrices(rows).get(11), { holofoil: 12.5 });
+});
+
+test("a card nobody bought lately shows what its cheapest seller asks, and says so", () => {
+  const row = (productId: number, marketPrice: number | null, lowPrice: number, midPrice: number) => ({
+    productId, subTypeName: "Holofoil", marketPrice, lowPrice, midPrice });
+  const asks = readTcgplayerAsks([
+    row(1, null, 2, 3.5),
+    // One seller hoping for a fortune is no price. Two different ones are.
+    row(2, null, 9999, 9999),
+    row(3, null, 300, 450),
+    // It has sold as something else, so its asking price adds nothing.
+    row(4, null, 5, 6),
+    { ...row(4, 4.5, 4, 5), subTypeName: "Normal" },
+  ]);
+  assert.deepEqual([...asks], [[1, { holofoil: 2 }], [3, { holofoil: 300 }]]);
+
+  const prices = catalogAsks({ holofoil: 2 });
+  const card = { rarity: "Ultra Rare", name: "Mew ex", marketPriceUsd: 0 };
+  const market = marketFromCatalogPrice({ productId: 1, prices, asOf: today }, card, NOW);
+  assert.deepEqual([market?.priceUsd, market?.isAsking, market?.weekMove, market?.quotes?.[0].basis], [2, true, null, "asking"]);
+  // The first real sale starts a history of its own.
+  const sold = withCatalogHistory({ holofoil: 5 }, today, { asOf: new Date(NOW - 86_400_000).toISOString(), prices });
+  assert.deepEqual(sold, { holofoil: { usd: 5 } });
+});
+
+test("no grade is estimated from what a seller asks", () => {
+  const raw = (warning?: string) => ({
+    marketPriceUsd: 5100,
+    gradedPrices: [{ grade: "Ungraded", value: 5100, source: "TCGplayer", evidenceType: "catalog", warning }],
+  });
+  assert.deepEqual(extractTrustedCatalogRawPrices(raw(ASKING_PRICE_NOTE)), []);
+  assert.deepEqual(extractTrustedCatalogRawPrices(raw()), [5100]);
 });

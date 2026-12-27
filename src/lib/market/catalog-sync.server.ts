@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, inArray, notLike, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, notLike, sql } from "drizzle-orm";
 
 import { getDb } from "@/db/client";
 import { cardsCatalog, pokemonSetsDict, tcgplayerGroups } from "@/db/schema";
@@ -9,21 +9,22 @@ import { groupSetCode } from "@/lib/market/tcgplayer-catalog";
 import { catalogSetIdCandidates } from "@/lib/market/tcgdex-set-ids";
 import { catalogValuesFromCard } from "@/lib/pokemon-cards-cache.server";
 import { normalizeCard } from "@/lib/pokemon-tcg-api";
+import { readEnglishSetCards, readEnglishSets } from "@/lib/pokemon-tcg/english-card-files";
 import { isPokemonTcgPocketSet } from "@/lib/pokemon-tcg/tcg-pocket";
 import { normalizeSetCode } from "@/lib/pokemon-tcg/text-and-collector-utils";
 
 /**
  * Keeps our own copy of every set complete. It used to be imported once,
  * so a set released later only had the few cards somebody had opened, and the
- * daily prices only cover cards we know. The Pokemon TCG API often answers with
- * an error, so this asks again, from a scheduled job and never while a visitor waits.
+ * daily prices only cover cards we know. English sets come from the Pokemon TCG
+ * API's own files, and from the API, which often fails, when those cannot be read.
  */
 const API_URL = "https://api.pokemontcg.io/v2";
 const TCGDEX_URL = "https://api.tcgdex.net/v2/ja";
 const TCGDEX_CONCURRENCY = 4;
 const PAGE_SIZE = 250;
 const REQUEST_TIMEOUT_MS = 15_000;
-const TRIES = 10;
+const TRIES = 4;
 const RETRY_PAUSE_MS = 1_500;
 const WRITE_BATCH = 100;
 /** Prices are left out: this API's stopped updating. */
@@ -34,7 +35,7 @@ type ApiSet = {
   id: string;
   name: string;
   series: string;
-  printedTotal?: number;
+  printedTotal: number;
   total: number;
   releaseDate: string;
 };
@@ -65,7 +66,13 @@ async function ask<T>(path: string): Promise<ApiPage<T>> {
   throw problem;
 }
 
-async function readCards(setId: string) {
+async function readCards(set: ApiSet) {
+  try {
+    return (await readEnglishSetCards(set, REQUEST_TIMEOUT_MS)) as ApiCard[];
+  } catch (error) {
+    console.warn(`The card file of "${set.name}" could not be read`, error);
+  }
+  const setId = set.id;
   const cards: ApiCard[] = [];
   for (let page = 1; ; page += 1) {
     const { data, totalCount } = await ask<ApiCard>(
@@ -103,7 +110,8 @@ async function saveSets(sets: ApiSet[]) {
         series: excluded("series"),
         releaseDate: excluded("release_date"),
         printedTotal: excluded("printed_total"),
-        total: excluded("total"),
+        // A promo set's own count can be behind the cards already listed in it.
+        total: sql`greatest(${excluded("total")}, ${pokemonSetsDict.total})`,
         updatedAt: new Date(),
       },
     });
@@ -111,18 +119,31 @@ async function saveSets(sets: ApiSet[]) {
 
 /** Adds the cards we do not hold. Those we do keep what was learned about them. */
 async function addMissing(set: ApiSet, held: Set<string>) {
-  const cards = await readCards(set.id);
+  const cards = await readCards(set);
   const missing = cards
     .filter((card) => !held.has(card.id))
     .map((card) => ({
       ...catalogValuesFromCard(normalizeCard(card)),
       releaseYear: Number.parseInt(set.releaseDate, 10) || null,
     }));
+  let added = 0;
   for (let start = 0; start < missing.length; start += WRITE_BATCH) {
-    await getDb()
+    const saved = await getDb()
       .insert(cardsCatalog)
       .values(missing.slice(start, start + WRITE_BATCH))
-      .onConflictDoNothing();
+      // A card opened through a TCGdex link was filed under TCGdex's name for the
+      // set. Its slug starts with our own id, so this is where it belongs.
+      .onConflictDoUpdate({
+        target: cardsCatalog.slug,
+        set: {
+          cardId: sql`excluded.card_id`,
+          setId: sql`excluded.set_id`,
+          setCode: sql`excluded.set_code`,
+        },
+        setWhere: ne(cardsCatalog.setId, set.id),
+      })
+      .returning({ slug: cardsCatalog.slug });
+    added += saved.length;
   }
   if (cards.length !== set.total) {
     // The set's own count can be off. What it lists is what a whole set means here.
@@ -131,7 +152,7 @@ async function addMissing(set: ApiSet, held: Set<string>) {
       .set({ total: cards.length })
       .where(and(eq(pokemonSetsDict.setId, set.id), eq(pokemonSetsDict.languageCode, "en")));
   }
-  return missing.length;
+  return added;
 }
 
 /** Has the price sync work out again which product is which card. */
@@ -154,7 +175,9 @@ export type CatalogSyncResult = {
 
 export async function syncEnglishCatalog({ forMs }: { forMs: number }): Promise<CatalogSyncResult> {
   const startedAt = Date.now();
-  const { data: sets } = await ask<ApiSet>(`sets?pageSize=${PAGE_SIZE}`);
+  const sets: ApiSet[] = await readEnglishSets(REQUEST_TIMEOUT_MS).catch(
+    async () => (await ask<ApiSet>(`sets?pageSize=${PAGE_SIZE}`)).data,
+  );
   await saveSets(sets);
 
   const rows = await getDb()

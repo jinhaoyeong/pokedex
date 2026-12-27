@@ -18,6 +18,7 @@ import { finishLabel, finishShortLabel, shouldShowFinishSwitcher } from "@/lib/c
 import { prefetchClientSearch, stashCardForNavigation } from "@/lib/client-catalog-cache";
 import { derivePriceStatus, statusClassName, statusLabel } from "@/lib/card-confidence";
 import { listCardImageDisplaySrc } from "@/lib/list-card-image";
+import { isAskingPrice } from "@/lib/market/market-price-note";
 import { displayableListPriceUsd } from "@/lib/price/list-price-trust";
 import { WeekChange } from "@/components/week-change";
 import { DEFAULT_SEARCH_SORT, formatResultCount } from "@/lib/search-constants";
@@ -204,7 +205,9 @@ function SearchResultTile({
           </div>
         ) : showPrice ? (
           <>
-            <p className="search-result-market-label">Market</p>
+            <p className="search-result-market-label">
+              {isAskingPrice(result.card) ? "Asking price" : "Market"}
+            </p>
             <div className="search-result-price-row">
               <ClientPrice
                 amountUsd={displayPriceUsd}

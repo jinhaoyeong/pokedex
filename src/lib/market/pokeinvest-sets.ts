@@ -28,12 +28,72 @@ function setKeys(name: string) {
 export function setKey(name: string) {
   const words = name
     .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .replace(/\b(?:pokemon|japanese|the|and|vs)\b/g, " ")
     .replace(/^\s*ex\s+|\s+ex\s*$/g, " ")
     .replace(/(\S.*)\s+base set\s*$/, "$1");
-  return words.replace(/\s+/g, "");
+  // The Japanese set "VS" is nothing but a word left out above.
+  return words.replace(/\s+/g, "") || name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+/** PokeInvest's names for sets whose name here is another translation, or not in English. */
+const LISTED_NAMES: Record<string, string> = {
+  ADV1: "EX Ruby & Sapphire Expansion Pack",
+  BW2: "Red Collection",
+  BW4: "Dark Rush",
+  BW7: "Plasma Gale",
+  BW8a: "Spiral Force",
+  BW9: "Megalo Cannon",
+  CP1: "Double Crisis",
+  CP5: "Dream Shine Collection",
+  E1: "Expedition Expansion Pack",
+  PCG6: "Holon Research",
+  S2: "Rebel Clash",
+  S3a: "Legendary Heartbeat",
+  S4a: "Shiny Star V",
+  S5a: "Matchless Fighter",
+  "S8a-P": "25th Anniversary Promo",
+  SM11: "Miracle Twins",
+  SM12a: "Tag All Stars",
+  "SM1+": "Strength Expansion Pack Sun & Moon",
+  SM3H: "Battle Rainbow",
+  SMD: "Ash vs Rocket Deck Kit",
+  SV2a: "Scarlet & Violet 151",
+  VS1: "VS",
+  XY7: "Bandit Ring",
+  tcg23803: "ex Starter Decks",
+  tcg23817: "Classic Blastoise",
+  tcg23818: "Classic Charizard",
+  tcg23819: "Classic Venusaur",
+  tcg23865: "Sword & Shield Family",
+  tcg23973: "Space-Time",
+  xy0: "Kalos Starter",
+};
+
+/** Cards we file as a set of their own, which PokeInvest lists in the set they were sold with. */
+const SUBSET = /[\s:]+(?:shiny vault|trainer gallery|galarian gallery|classic collection)$/i;
+
+/** What PokeInvest calls one of our sets, as far as that is known. Every series' promos are one set there. */
+export function listedSetName({ setId, setEnglishName = "" }: { setId?: string; setEnglishName?: string }) {
+  const listed = LISTED_NAMES[setId ?? ""];
+  if (listed) {
+    return listed;
+  }
+  if (isPromoSet({ setId, setEnglishName })) {
+    return "Promo";
+  }
+  return setEnglishName
+    .replace(/^Japanese\s+/i, "")
+    .replace(SUBSET, "")
+    .replace(/^McDonald[’']s (?:Collection|Promos) (?=\d{4}$)/i, "McDonalds ")
+    .replace(/^.*\bTrainer Kit:\s*/i, "");
+}
+
+/** Our sets PokeInvest files under "Promo": the Black Star promos and Japan's "XY-P" kind. */
+export function isPromoSet({ setId = "", setEnglishName = "" }: { setId?: string; setEnglishName?: string }) {
+  return /\bblack star promos\b/i.test(setEnglishName) || /^[A-Z]+[a-z]?-P$/.test(setId);
 }
 
 const callsForSet = (cards: number) => Math.ceil(cards / 10);

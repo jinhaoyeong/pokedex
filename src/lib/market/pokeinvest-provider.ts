@@ -9,6 +9,7 @@ import {
 import { isSamePrint } from "@/lib/market/market-snapshot";
 import { CRAWLER_USER_AGENT, PublicPageBlockedError } from "@/lib/public-page-fetch";
 import { POKEINVEST_SOURCE, POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
+import { isPromoSet, listedSetName, setKey } from "@/lib/market/pokeinvest-sets";
 import { marketplaceQuotes } from "@/lib/market/price-comparison";
 import { compareSpecies } from "@/lib/pokemon-name-db.server";
 import type {
@@ -184,31 +185,28 @@ class PokeInvestAllowanceError extends Error {
   }
 }
 
-function normalizeSet(value: string) {
-  return value
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/&/g, "and")
-    .replace(/^pokemon\s+/, "")
-    // "The Glory of Team Rocket" and "Terastal Festival ex" are listed without these.
-    .replace(/^the\s+/, "")
-    .replace(/\s+ex$/, "")
-    .replace(/[^a-z0-9]+/g, "");
-}
-
 /** Series names PokeInvest puts in front of a set we store without one ("151"). */
-const SERIES_PREFIXES = ["scarletandviolet", "swordandshield", "sunandmoon", "xy", "blackandwhite"];
+const SERIES_PREFIXES = ["scarletviolet", "swordshield", "sunmoon", "xy", "blackwhite"];
 
-function isSameSet(card: TcgCard, candidateSet: string) {
-  const [, region, name] = candidateSet.match(/^(?:(Japanese|Korean|Chinese)\s+)?(.*)$/i)!;
+function isSameSet(card: TcgCard, candidate: Pick<PokeInvestSearchCard, "set" | "number">) {
+  const [, region, name] = candidate.set.match(/^(?:(Japanese|Korean|Chinese)\s+)?(.*)$/i)!;
   if ((region?.toLowerCase() === "japanese") !== (card.language === "ja")) {
     return false;
   }
   if (region && card.language === "en") {
     return false;
   }
-  const ours = normalizeSet(card.setEnglishName ?? "");
-  const theirs = normalizeSet(name);
+  if (setKey(name) === "promo") {
+    // One set for the promos of every series, so the number has to say which: "155/XY-P" or "SWSH050".
+    return (
+      isPromoSet(card) &&
+      (card.language === "ja"
+        ? candidate.number?.split("/")[1]?.toUpperCase() === card.setId.toUpperCase()
+        : /^[a-z]+\d/i.test(card.collectorNumber))
+    );
+  }
+  const ours = setKey(listedSetName(card));
+  const theirs = setKey(name);
   return (
     Boolean(ours) &&
     (ours === theirs ||
@@ -259,7 +257,7 @@ export function isSetNumberingShared(
 ) {
   let agreed = 0;
   for (const candidate of candidates) {
-    if (candidate.type !== "card" || !isSameSet(card, candidate.set)) {
+    if (candidate.type !== "card" || !isSameSet(card, candidate)) {
       continue;
     }
     const { title, number } = readCandidate(candidate);
@@ -294,14 +292,15 @@ export function matchPokeInvestCard(
       candidate.type !== "card" ||
       variant !== variantFor(card) ||
       !sameNumber(card.collectorNumber, number) ||
-      !isSameSet(card, candidate.set)
+      !isSameSet(card, candidate)
     ) {
       return false;
     }
     if (name) {
+      // Only one side writes these: "Mewtwo δ" here, "Typhlosion Prime" there.
       return isSamePrint(
-        { name, collectorNumber: card.collectorNumber },
-        { name: title, localId: number },
+        { name: name.replace(/\s*δ/g, ""), collectorNumber: card.collectorNumber },
+        { name: title.replace(/\s+Prime$/, ""), localId: number },
       );
     }
     const species = card.language === "ja" ? compareSpecies(printedName, title) : "different";
@@ -634,8 +633,9 @@ export function pricesFromSetCard(row: PokeInvestSetCard): PokeInvestPrices {
 
 const SALES = { days: SALES_DAYS, limit: SALES_READ };
 
-function setSearchQuery(card: TcgCard) {
-  return `${card.language === "ja" ? "Japanese " : ""}${card.setEnglishName}`;
+export function setSearchQuery(card: TcgCard) {
+  const series = card.language === "ja" && isPromoSet(card) ? ` ${card.setId}` : "";
+  return `${card.language === "ja" ? "Japanese " : ""}${listedSetName(card)}${series}`;
 }
 
 /** The search that names one print, or null when too little is known about it. */

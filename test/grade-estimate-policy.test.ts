@@ -130,4 +130,7 @@ test("an estimate that contradicts a real price at another grade is not shown", 
   assert.deepEqual(grades([sold("PSA 8", 100)]), ["PSA 8", "PSA 10"]);
   assert.deepEqual(grades([sold("PSA 10", 60)]), ["PSA 10"]);
   assert.deepEqual(grades([sold("PSA 8", 50), sold("CGC 9", 900)]), ["PSA 8", "CGC 9", "PSA 9", "PSA 10"]);
+  // A PSA 9 worth a hundredth of a real PSA 10 is no estimate worth showing.
+  assert.deepEqual(grades([sold("PSA 10", estimate9.value * 90)]), ["PSA 10"]);
+  assert.deepEqual(grades([sold("PSA 10", estimate9.value * 5)]), ["PSA 10", "PSA 9"]);
 });

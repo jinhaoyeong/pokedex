@@ -45,7 +45,13 @@ export function gradeRowPrecedence(price: GradedPrice) {
 const psaGradeNumber = (price: GradedPrice) =>
   Number(/^PSA (\d+(?:\.\d+)?)$/.exec(price.grade)?.[1] ?? NaN);
 
-/** An estimated PSA 10 below a real PSA 9 is plainly wrong, so real prices at other grades rule it out. */
+/** How many times a PSA 9 a PSA 10 costs: 9 in 10 of the 1,568 cards whose every grade we know lie in here. */
+const TENS_PER_NINE = { least: 1.25, most: 20 };
+
+/**
+ * An estimated PSA 10 below a real PSA 9 is plainly wrong, and so is a $12 PSA 9
+ * beside a real $1,050 PSA 10. Real prices at other grades rule such estimates out.
+ */
 function withoutContradictedEstimates(prices: GradedPrice[]) {
   const real = prices.filter((price) => price.value > 0 && !isEstimatedGradePrice(price));
   return prices.filter((price) => {
@@ -55,6 +61,10 @@ function withoutContradictedEstimates(prices: GradedPrice[]) {
     const grade = psaGradeNumber(price);
     return !real.some((other) => {
       const otherGrade = psaGradeNumber(other);
+      if (grade + otherGrade === 19) {
+        const times = grade > otherGrade ? price.value / other.value : other.value / price.value;
+        return times < TENS_PER_NINE.least || times > TENS_PER_NINE.most;
+      }
       return (
         (otherGrade < grade && other.value >= price.value) ||
         (otherGrade > grade && other.value <= price.value)

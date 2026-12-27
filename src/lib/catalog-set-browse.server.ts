@@ -78,7 +78,7 @@ function compareNumbers(left: string, right: string) {
 }
 
 /** Identity only. Saved prices say nothing about their age, so stored ones are laid over it. */
-function toCard(row: CatalogRow, set: SetRow | undefined): TcgCard {
+export function toCard(row: CatalogRow, set: SetRow | undefined): TcgCard {
   const card = withoutSlabMarket(rowToCard(row));
   const names = row.cardJson
     ? {}

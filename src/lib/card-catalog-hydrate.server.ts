@@ -14,6 +14,7 @@ import {
   normalizeTcgdexImageUrl,
   TCGDEX_API_BASE_URL,
 } from "@/lib/pokemon-tcg/tcgdex-normalizers";
+import { findEnglishCard } from "@/lib/pokemon-tcg/english-card-files";
 import type { PokemonTcgCardApiResponse, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
 import { persistCard } from "@/lib/pokemon-cards-cache.server";
 import type { TcgCard } from "@/types/pokemon";
@@ -234,6 +235,11 @@ function patchFromTcgdex(card: TcgdexCardResponse): CatalogFactsPatch {
 }
 
 async function fetchPokemonTcgFacts(card: TcgCard): Promise<CatalogFactsPatch | null> {
+  const printed = await findEnglishCard(cardIdCandidates(card), CATALOG_FACT_TIMEOUT_MS);
+  if (printed) {
+    return patchFromPokemonTcg(printed);
+  }
+
   const byId = await firstResolved(
     cardIdCandidates(card)
       .slice(0, 4)

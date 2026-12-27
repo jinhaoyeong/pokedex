@@ -20,8 +20,12 @@ import {
 import { hasEvidencedPrice, hasGuessedPrice, hasRealPrice } from "@/lib/market/stored-price";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
-/** TCGplayer's price for one finish, with the last days' prices so a week's move can be measured. */
-type FinishHistory = { usd: number; past?: Array<[day: string, usd: number]> };
+/**
+ * TCGplayer's price for one finish, with the last days' prices so a week's move
+ * can be measured. When nothing has sold lately there is only `ask`, what its
+ * cheapest seller wants, which is kept apart so that nothing ranks cards by it.
+ */
+type FinishHistory = { usd?: number; ask?: number; past?: Array<[day: string, usd: number]> };
 
 export type CatalogPrices = Partial<Record<CardFinishId, FinishHistory>>;
 
@@ -54,13 +58,18 @@ export function withCatalogHistory(
     const before = stored?.prices[finish];
     const past = [
       ...(before?.past ?? []),
-      ...(before && stored && day(stored.asOf) < day(asOf)
+      ...(before?.usd && stored && day(stored.asOf) < day(asOf)
         ? [[day(stored.asOf), before.usd] as [string, number]]
         : []),
     ].filter(([on]) => on >= oldest);
     prices[finish] = { usd, ...(past.length ? { past } : {}) };
   }
   return prices;
+}
+
+/** The same for a card nobody has bought lately. An asking price has no history worth keeping. */
+export function catalogAsks(today: Partial<Record<CardFinishId, number>>): CatalogPrices {
+  return Object.fromEntries(Object.entries(today).map(([finish, ask]) => [finish, { ask }]));
 }
 
 /** Sets with a 1st Edition call their ordinary holo "unlimited". The catalog just says holo. */
@@ -151,7 +160,7 @@ export function withKnownFinishes(
   };
   const isCurrent = isFreshTimestamp(daily?.asOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs);
   for (const [finish, price] of Object.entries(daily?.prices ?? {}) as Array<[CardFinishId, FinishHistory]>) {
-    add(finish, isCurrent ? price.usd : 0);
+    add(finish, isCurrent ? (price.usd ?? price.ask ?? 0) : 0);
   }
   for (const market of stored?.card.finishMarkets ?? []) {
     if (market.ungradedUsd > 0) {
@@ -228,6 +237,21 @@ export function marketAtFinish(
   const found = priceOf(price.prices, finish);
   if (!found) {
     return null;
+  }
+  if (!found.usd) {
+    const quote = tcgplayerQuote(found.ask ?? 0, price.asOf, price.productId);
+    return found.ask
+      ? {
+          finish,
+          priceUsd: found.ask,
+          source: "tcgplayer",
+          asOf: price.asOf,
+          weekMove: null,
+          priceHistory: [],
+          isAsking: true,
+          quotes: [{ ...quote, basis: "asking" }],
+        }
+      : null;
   }
   const quotes = [tcgplayerQuote(found.usd, price.asOf, price.productId)];
   const market = { finish, priceUsd: found.usd, source: "tcgplayer" as const, asOf: price.asOf, quotes };

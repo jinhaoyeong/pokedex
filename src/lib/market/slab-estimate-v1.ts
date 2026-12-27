@@ -1,3 +1,4 @@
+import { isAskingPrice } from "@/lib/market/market-price-note";
 /**
  * slab-estimate-v1 — display-only PSA 9 / PSA 10 midpoints from exact-print
  * catalog raw prices. Never a sold comp, book value, observation, or binder value.
@@ -445,10 +446,19 @@ export function extractTrustedCatalogRawPrices(card: {
   marketPriceUsd?: number;
   finish?: string | null;
   finishMarkets?: Array<{ id: string; ungradedUsd?: number | null }>;
-  gradedPrices?: Array<{ grade: string; value: number; source?: string; evidenceType?: string }>;
+  gradedPrices?: Array<{
+    grade: string;
+    value: number;
+    source?: string;
+    evidenceType?: string;
+    warning?: string;
+  }>;
   sources?: Array<{ source?: string; note?: string }>;
   priceConsensus?: { sources?: Array<{ source?: string; evidenceType?: string; note?: string }> };
 }): number[] {
+  if (isAskingPrice(card)) {
+    return [];
+  }
   const sourceBlob = [
     ...(card.sources ?? []).flatMap((source) => [source.source, source.note]),
     ...(card.priceConsensus?.sources ?? []).flatMap((source) => [source.source, source.note]),

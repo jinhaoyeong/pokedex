@@ -589,11 +589,12 @@ export async function lookUpTilePrices(
   if (!due.length) {
     return prices;
   }
+  // A row can hold slab data alone, and the daily price then serves as if it were not there.
   const known = due.flatMap((slug) => {
-    const target = stored.has(slug) ? targetFromCard(stored.get(slug)!.card) : null;
+    const target = stored.get(slug)?.market ? targetFromCard(stored.get(slug)!.card) : null;
     return target ? [{ slug, target }] : [];
   });
-  const unseen = due.filter((slug) => !stored.has(slug));
+  const unseen = due.filter((slug) => !stored.get(slug)?.market);
   const [catalog, daily] = await Promise.all([
     targetsFromCatalog(unseen),
     loadCatalogPrices(unseen, 2_000),
@@ -618,7 +619,7 @@ export async function lookUpTilePrices(
     return prices;
   }
 
-  const db = openLookupDb(known.map(({ slug }) => stored.get(slug)!));
+  const db = openLookupDb(jobs.flatMap(({ slug }) => stored.get(slug) ?? []));
   const records = new Map<string, ReturnType<CrawlSources["fetchCatalogCard"]>>();
   const fetchCatalogCard: CrawlSources["fetchCatalogCard"] = (target) => {
     const record = records.get(target.slug) ?? catalogSource(target);
@@ -669,7 +670,8 @@ export async function lookUpTilePrices(
 export async function refreshStoredPrices({ forMs, movers = 120 }: { forMs: number; movers?: number }) {
   const startedAt = Date.now();
   const cutoff = new Date(startedAt - PRICE_REFRESH_MS);
-  const due = and(isNotNull(marketSnapshots.cardJson), lt(marketSnapshots.updatedAt, cutoff));
+  // Rows without a raw price are left out: TCGplayer's daily one is shown for those.
+  const due = and(isNotNull(marketSnapshots.marketJson), lt(marketSnapshots.updatedAt, cutoff));
   const hasNames = await canMatch("ja");
   const rows = await withCacheDb(
     async (db) => {
@@ -737,7 +739,7 @@ async function slabFillCandidates(nowMs: number) {
         .leftJoin(marketSnapshots, eq(marketSnapshots.slug, catalogPrices.slug))
         .where(isDue)
         .orderBy(
-          sql`(select max((price.value ->> 'usd')::numeric) from jsonb_each(${catalogPrices.prices}) as price) desc`,
+          sql`(select max((price.value ->> 'usd')::numeric) from jsonb_each(${catalogPrices.prices}) as price) desc nulls last`,
         )
         .limit(FILL_CANDIDATES);
       return [...new Set([...movers, ...valuable].map((row) => row.slug))];

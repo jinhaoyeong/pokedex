@@ -231,6 +231,7 @@ import {
   isPokemonTcgPocketSet,
 } from "@/lib/pokemon-tcg/tcg-pocket";
 import { withDerivedEnglishPrintImage } from "@/lib/pokemon-tcg/english-print-image";
+import { findEnglishCard, readEnglishSets } from "@/lib/pokemon-tcg/english-card-files";
 import {
   applySearchResultSort,
   collectorNumberSortValue,
@@ -4541,22 +4542,7 @@ async function inferLocalizedSetIdFromEnglishCatalog(
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/sets/${encodeURIComponent(normalized)}`, {
-      next: { revalidate: LIVE_SET_REVALIDATE_SECONDS },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const payload = (await response.json()) as {
-      data?: {
-        releaseDate?: string;
-        printedTotal?: number;
-        total?: number;
-      };
-    };
-    const englishSet = payload.data;
+    const englishSet = (await readEnglishSets()).find((set) => set.id === normalized);
 
     if (!englishSet?.releaseDate) {
       return null;
@@ -6445,13 +6431,18 @@ async function searchCollectorCodeAllLanguages(
 }
 
 export async function fetchLiveSets(): Promise<TcgSet[]> {
-  const payload = await fetchJson<PokemonTcgSetApiResponse>(`${API_BASE_URL}/sets`, {
-    revalidate: LIVE_SET_REVALIDATE_SECONDS,
-  });
+  const sets = await readEnglishSets().catch(
+    async () =>
+      (
+        await fetchJson<PokemonTcgSetApiResponse>(`${API_BASE_URL}/sets`, {
+          revalidate: LIVE_SET_REVALIDATE_SECONDS,
+        })
+      ).data,
+  );
 
   return sortTcgSetsForDisplay(
     uniqueTcgSetsById(
-      payload.data.map((set) => ({
+      sets.map((set) => ({
         id: set.id,
         name: set.name,
         code: normalizeSetCode(set.id),
@@ -9788,6 +9779,11 @@ async function mergeLearnedSearchResults(
 }
 
 async function fetchEnglishPokemonTcgCardByIdCandidates(idCandidates: string[]) {
+  const printed = await findEnglishCard(idCandidates, ENGLISH_POKEMON_TCG_IDENTITY_TIMEOUT_MS);
+  if (printed) {
+    return normalizeCard(printed);
+  }
+
   for (const candidateId of idCandidates) {
     const payload = await fetchJson<PokemonTcgCardApiResponse>(
       `${API_BASE_URL}/cards?q=id:${encodeURIComponent(candidateId)}&pageSize=1`,

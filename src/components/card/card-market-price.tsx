@@ -6,6 +6,7 @@ import { ClientPrice } from "@/components/client-price";
 import { useManagedCardGradingMarket } from "@/components/card/card-grading-market-context";
 import { buildGradingMarketParams } from "@/lib/grading-market-params";
 import { getHeadlineMarketPriceUsd } from "@/lib/localized-set-market";
+import { ASKING_PRICE_NOTE, isAskingPrice } from "@/lib/market/market-price-note";
 import { priceAtGrade, RAW_GRADE } from "@/lib/market/price-comparison";
 import { shouldShowNmSecondary } from "@/lib/price/priced-payload";
 import type { PriceConsensus, TcgCard } from "@/types/pokemon";
@@ -96,7 +97,9 @@ export function CardMarketPrice({
       ) : hasResolvedPrice ? (
         <>
           <ClientPrice amountUsd={resolvedAmountUsd} className={className} />
-          {resolvedConsensus ? (
+          {isAskingPrice(card) ? (
+            <p className="mt-1.5 text-[11px] leading-5 text-[var(--text-faint)]">{ASKING_PRICE_NOTE}</p>
+          ) : resolvedConsensus ? (
             <p className="mt-1.5 text-[11px] leading-5 text-[var(--text-faint)]">
               {resolvedConsensus.sourceCount} {resolvedConsensus.sourceCount === 1 ? "source" : "sources"} ·{" "}
               {Math.round(resolvedConsensus.confidenceScore * 100)}% confidence

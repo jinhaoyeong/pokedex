@@ -6,7 +6,7 @@ import { getDb } from "@/db/client";
 import { cardsCatalog, catalogPrices, pokemonSetsDict, tcgplayerGroups } from "@/db/schema";
 import { englishCardName } from "@/lib/english-card-name.server";
 import { resolveLocalizedSetEnglishName } from "@/lib/localized-set-market";
-import { withCatalogHistory } from "@/lib/market/catalog-market";
+import { catalogAsks, withCatalogHistory } from "@/lib/market/catalog-market";
 import { canonicalSnapshotSlug } from "@/lib/market/market-snapshot";
 import { catalogSetIdCandidates } from "@/lib/market/tcgdex-set-ids";
 import {
@@ -21,6 +21,7 @@ import {
   matchTcgplayerGroup,
   ownGroupSetId,
   plainSetName,
+  readTcgplayerAsks,
   readTcgplayerPrices,
   soldCardId,
   tcgplayerPicture,
@@ -400,23 +401,27 @@ async function savePrices(
     ]),
   );
   const today = readTcgplayerPrices(rows);
+  const asked = readTcgplayerAsks(rows);
   const values = Object.entries(products).flatMap(([id, slug]) => {
     const productId = Number(id);
     const prices = today.get(productId);
+    const asks = asked.get(productId);
     const before = stored.get(slug);
-    return prices
+    return prices || asks
       ? [
           {
             slug,
             productId,
             groupId,
-            prices: withCatalogHistory(
-              prices,
-              asOf,
-              before?.productId === productId
-                ? { prices: before.prices, asOf: before.asOf.toISOString() }
-                : null,
-            ),
+            prices: prices
+              ? withCatalogHistory(
+                  prices,
+                  asOf,
+                  before?.productId === productId
+                    ? { prices: before.prices, asOf: before.asOf.toISOString() }
+                    : null,
+                )
+              : catalogAsks(asks!),
             asOf: new Date(asOf),
           },
         ]

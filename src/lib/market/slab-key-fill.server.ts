@@ -337,7 +337,7 @@ async function buyCounts(limit: number, { pokeInvest, timeLeft }: Buyer) {
       .where(and(due, gt(marketSnapshots.momentumScore, 0)))
       .orderBy(desc(marketSnapshots.momentumScore))
       .limit(Math.ceil(limit / 3));
-    const valuable = await dueCards().where(due).orderBy(sql`${topPrice} desc`).limit(limit);
+    const valuable = await dueCards().where(due).orderBy(sql`${topPrice} desc nulls last`).limit(limit);
     return [...movers, ...valuable];
   });
   const productOf = new Map(rows?.map(({ slug, productId }) => [slug, productId]));

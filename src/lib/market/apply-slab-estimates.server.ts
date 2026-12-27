@@ -13,6 +13,7 @@ import type {
 import { lookupEbayActiveListings } from "@/lib/market/ebay-active-listings.server";
 import { recordEstimateDiagnostics } from "@/lib/market/estimate-diagnostics.server";
 import { estimatedGradeValuesEnabled } from "@/lib/market/estimated-grade-values";
+import { isAskingPrice } from "@/lib/market/market-price-note";
 import { firstPartyMarketOnly } from "@/lib/market/first-party-market";
 import { isEstimatedGradePrice, mergeGradeRowsByPrecedence } from "@/lib/market/grade-row-merge";
 import {
@@ -278,6 +279,10 @@ export async function applySlabEstimatesToCard(
   /** Its raw price came from the TCGplayer product matched to this very print. */
   { isTcgplayerMatch = false } = {},
 ): Promise<TcgCard> {
+  if (isAskingPrice(card)) {
+    // A guess built on what somebody hopes to get would be worth nothing.
+    return card;
+  }
   const context = contextFromTcgCard(card);
   const slice = await applySlabEstimatesToMarketSlice(
     {

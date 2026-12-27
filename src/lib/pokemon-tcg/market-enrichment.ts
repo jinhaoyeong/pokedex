@@ -1,3 +1,4 @@
+import { isAskingPrice } from "@/lib/market/market-price-note";
 import {
   getHeadlineMarketPriceUsd,
   hasLocalizedMarketIndex,
@@ -569,6 +570,10 @@ export function sanitizeLiveSearchResponsePrices(response: LiveSearchResponse): 
 }
 
 function currentSearchPrice(card: TcgCard) {
+  // What one seller wants says little about worth, so those follow every real price.
+  if (isAskingPrice(card)) {
+    return 0;
+  }
   // Official-catalog JP cards with a market index keep real guide prices on the
   // card object; stripLocalizedSearchEstimate can still zero them for sort when
   // source metadata is thin (catalog-only heuristic), which left price-desc in
