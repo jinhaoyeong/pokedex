@@ -11,12 +11,15 @@ const CardGradingMarketContext = createContext<CardGradingMarketContextValue | n
 
 export function CardGradingMarketProvider({
   card,
+  isWaiting = false,
   children,
 }: {
   card: TcgCard;
+  /** The chosen finish is still being looked up, so nothing else is asked for yet. */
+  isWaiting?: boolean;
   children: React.ReactNode;
 }) {
-  const market = useCardGradingMarket(card);
+  const market = useCardGradingMarket(card, isWaiting);
 
   return (
     <CardGradingMarketContext.Provider value={market}>{children}</CardGradingMarketContext.Provider>

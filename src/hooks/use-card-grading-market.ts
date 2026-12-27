@@ -698,9 +698,9 @@ function applyVerifiedPricePayload(card: TcgCard, data: PriceLookupPayload, pric
   return syncUngradedToHeadline(nextCard);
 }
 
-export function useCardGradingMarket(card: TcgCard) {
+export function useCardGradingMarket(card: TcgCard, isWaiting = false) {
   const sanitizedCard = useMemo(() => sanitizePartialPreviewMarketCard(card), [card]);
-  const needsEnrichment = cardNeedsGradingMarketEnrichment(sanitizedCard);
+  const needsEnrichment = !isWaiting && cardNeedsGradingMarketEnrichment(sanitizedCard);
   // Restart enrichment only when print identity changes — not when catalog
   // hydration fills setTotal/rarity/price and would otherwise wipe live data.
   const marketLookupKey = useMemo(
@@ -966,7 +966,8 @@ export function useCardGradingMarket(card: TcgCard) {
     const controller = new AbortController();
     const activeCard = marketCardRef.current;
     const activeSanitizedCard = sanitizedCardRef.current;
-    const activeNeedsEnrichment = cardNeedsGradingMarketEnrichment(activeSanitizedCard);
+    const activeNeedsEnrichment =
+      !isWaiting && cardNeedsGradingMarketEnrichment(activeSanitizedCard);
     const alreadyComplete = !activeNeedsEnrichment;
 
     fullRequestedRef.current = false;
@@ -1160,7 +1161,7 @@ export function useCardGradingMarket(card: TcgCard) {
       controller.abort();
       fullControllerRef.current?.abort();
     };
-  }, [fetchGradingPhase, fetchPopulationCensus, marketLookupKey, startFullMarketFetch]);
+  }, [fetchGradingPhase, fetchPopulationCensus, isWaiting, marketLookupKey, startFullMarketFetch]);
 
   const resolvedCard = enrichedCard;
 

@@ -1540,3 +1540,31 @@ a.mo-sale-title:hover {
     animation: none;
   }
 }
+
+/* One key per finish, its price under its name, so three of them stay on one row. */
+.cd-finishes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 26rem;
+  border-radius: 14px !important;
+  padding: 0.25rem;
+}
+
+.cd-finishes .segment-btn {
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  min-height: 3rem;
+  border-radius: 10px !important;
+  padding: 0.45rem 0.35rem;
+  white-space: nowrap;
+}
+
+.cd-finish-price {
+  font-size: 0.625rem;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.8;
+}

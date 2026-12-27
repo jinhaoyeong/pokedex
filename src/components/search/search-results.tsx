@@ -14,7 +14,7 @@ import {
   SEARCH_RESULT_EAGER_IMAGE_COUNT,
   SEARCH_RESULT_GRID_CLASS,
 } from "@/lib/search-result-grid";
-import { finishLabel, finishShortLabel } from "@/lib/card-finish";
+import { finishLabel, finishShortLabel, shouldShowFinishSwitcher } from "@/lib/card-finish";
 import { prefetchClientSearch, stashCardForNavigation } from "@/lib/client-catalog-cache";
 import { derivePriceStatus, statusClassName, statusLabel } from "@/lib/card-confidence";
 import { listCardImageDisplaySrc } from "@/lib/list-card-image";
@@ -154,7 +154,7 @@ function SearchResultTile({
               {formatCardLanguageTag(result.card.language)}
             </span>
           ) : null}
-          {finishMarkets.length > 1 ? (
+          {shouldShowFinishSwitcher(result.card) ? (
             finishMarkets.map((finish) => (
               <Link
                 key={finish.id}

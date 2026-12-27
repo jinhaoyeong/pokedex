@@ -421,7 +421,7 @@ export async function GET(request: Request) {
       canonicalIdentity?.officialCardId,
       officialCardId,
     ]);
-    const stored = await readOpenedCard(cardSlug);
+    const stored = await readOpenedCard(cardSlug, finish);
     const withStored = await applySnapshotPsaToGradingMarket(
       withCollection,
       { slug: cardSlug, finish },
@@ -697,7 +697,7 @@ export async function GET(request: Request) {
     ]);
 
     const trustedRawUsd = Number(searchParams.get("trustedRawUsd") ?? "");
-    const stored = await readOpenedCard(cardSlug);
+    const stored = await readOpenedCard(cardSlug, finish);
     payload = await applySnapshotPsaToGradingMarket(
       payload,
       { slug: cardSlug, finish },

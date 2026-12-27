@@ -4,6 +4,7 @@ import { inArray } from "drizzle-orm";
 
 import { withCacheDb } from "@/db/safe-db";
 import { catalogPrices } from "@/db/schema";
+import { splitFinishSlug } from "@/lib/card-finish";
 import { isOnlyFirstEdition, type CatalogPrice } from "@/lib/market/catalog-market";
 import { catalogSlugCandidates } from "@/lib/market/tcgdex-set-ids";
 
@@ -16,7 +17,7 @@ export async function loadCatalogPrices(
   timeoutMs = 1_000,
 ): Promise<Map<string, CatalogPrice>> {
   // One row holds every edition. Some links also name an English card with its language in front.
-  const stored = (slug: string) => slug.replace(/^en--/, "").replace(/-(?:1st-edition|unlimited)$/, "");
+  const stored = (slug: string) => splitFinishSlug(slug.replace(/^en--/, "")).slug;
   const candidates = new Map(slugs.map((slug) => [slug, catalogSlugCandidates(stored(slug))]));
   const rows = slugs.length
     ? await withCacheDb(

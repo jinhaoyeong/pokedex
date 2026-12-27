@@ -55,8 +55,12 @@ const TCGDEX_VARIANT_TO_FINISH: Record<string, CardFinishId> = {
 const HOLO_RARITY =
   /\b(holo|holofoil|ultra rare|secret rare|illustration rare|special illustration|hyper rare|rainbow rare|gold rare|full art|alternate art|gx|vmax|vstar|\bv\b|ex|tag team)\b/i;
 
-const INHERENT_HOLO_RARITY =
-  /\b(secret rare|illustration rare|special illustration|hyper rare|rainbow rare|gold rare|full art|alternate art|ultra rare|gx|vmax|vstar|\bv\b|ex|tag team|mega hyper)\b/i;
+/**
+ * The only rarities ever sold in more than one finish. Everything above them (AR,
+ * SAR, SIR, SR, UR, full arts, ex, V...) comes one way, whatever a catalog calls it.
+ */
+const SEVERAL_FINISHES_RARITY = /^(?:c|u|r|common|uncommon|rare|rare holo|holo rare)$|\bpromo\b/i;
+const UNKNOWN_RARITY = /^(?:|-|none|unknown|localized release)$/i;
 
 const INHERENT_HOLO_NAME =
   /\b(ex|gx|vmax|vstar|v-union|\bv\b|mega|full art|illustration rare|special illustration|secret rare|hyper rare|rainbow rare|gold rare|alternate art|sir|sar|ur)\b/i;
@@ -192,8 +196,19 @@ export function finishContextText(rarity?: string | null, name?: string | null) 
   return [rarity, name].filter(Boolean).join(" ");
 }
 
+/** Catalogs that do not know a rarity still fill the field in. */
+export function isKnownRarity(rarity?: string | null) {
+  return !UNKNOWN_RARITY.test(rarity?.trim() ?? "");
+}
+
+/** Only printed one way, always with foil, so there is no finish to choose. */
 export function isInherentHoloPrint(rarity?: string | null, name?: string | null) {
-  return INHERENT_HOLO_RARITY.test(rarity ?? "") || INHERENT_HOLO_NAME.test(name ?? "");
+  const known = rarity?.trim() ?? "";
+  if (isKnownRarity(known) && !SEVERAL_FINISHES_RARITY.test(known)) {
+    return true;
+  }
+  // "Mega Turbo" is an ordinary uncommon.
+  return !/^(?:c|u|common|uncommon)$/i.test(known) && INHERENT_HOLO_NAME.test(name ?? "");
 }
 
 export function standardFinishesForRarity(
@@ -212,7 +227,7 @@ export function standardFinishesForRarity(
     return ["holofoil"];
   }
 
-  if (/rare holo/i.test(text) || HOLO_RARITY.test(text) || /\brare\b/i.test(text)) {
+  if (/rare holo/i.test(text) || HOLO_RARITY.test(text)) {
     return ["holofoil", "reverseHolofoil"];
   }
 
@@ -247,6 +262,8 @@ export function inferPrimaryFinish(
     if (!unique.length) return "holofoil";
   }
 
+  // A Rare Holo also sold without foil comes from a theme deck. The holo is the card itself.
+  if (/\bholo\b/i.test(rarity ?? "") && has("holofoil")) return "holofoil";
   if (has("normal")) return "normal";
   if (has("holofoil")) return "holofoil";
   if (unique[0]) return unique[0];
@@ -254,12 +271,57 @@ export function inferPrimaryFinish(
   return "holofoil";
 }
 
-export function shouldShowFinishSwitcher(card: Pick<TcgCard, "finishMarkets" | "rarity" | "name" | "englishName">) {
+export function shouldShowFinishSwitcher(
+  card: Pick<TcgCard, "finishMarkets" | "rarity" | "name" | "englishName"> &
+    Partial<Pick<TcgCard, "setId" | "setCode" | "setName" | "setEnglishName">>,
+) {
+  const finishes = card.finishMarkets ?? [];
   if (isInherentHoloPrint(card.rarity, card.englishName ?? card.name)) {
-    return false;
+    // Shining cards of 2001 and 2002 are the exception: they have a 1st Edition.
+    return (
+      setHasFirstEditionPrints(card) &&
+      finishes.some((market) => isFirstEditionFinish(market.id) && market.ungradedUsd > 0) &&
+      finishes.length > 1
+    );
   }
 
-  return (card.finishMarkets?.length ?? 0) > 1;
+  return finishes.length > 1;
+}
+
+/** One finish as the page and tiles list it. */
+export function finishMarket(id: CardFinishId, ungradedUsd: number): CardFinishMarket {
+  return { id, ...FINISH_META[id], ungradedUsd };
+}
+
+/** Sets with a 1st Edition call their ordinary holo "unlimited". */
+export function isSameFinish(left?: CardFinishId | null, right?: CardFinishId | null) {
+  const plain = (id?: CardFinishId | null) => (id === "unlimitedHolofoil" ? "holofoil" : id);
+  return plain(left) === plain(right);
+}
+
+/**
+ * Finishes that grading companies and marketplaces list as a card of their own.
+ * The ordinary print, holo or not, is simply the card.
+ */
+export function finishListing(id?: CardFinishId | null): "ordinary" | "reverse" | "first" {
+  return id === "reverseHolofoil" ? "reverse" : isFirstEditionFinish(id) ? "first" : "ordinary";
+}
+
+const LISTING_SUFFIX = { ordinary: "", reverse: "-reverse-holo", first: "-1st-edition" };
+
+/** Where a finish keeps its own stored prices: beside the card, under a longer name. */
+export function finishSlug(slug: string, finish?: CardFinishId | null) {
+  const suffix = LISTING_SUFFIX[finishListing(finish)];
+  return suffix && !slug.endsWith(suffix) ? `${slug}${suffix}` : slug;
+}
+
+/** The card a stored name belongs to, and the finish it names. */
+export function splitFinishSlug(slug: string): { slug: string; finish: CardFinishId | null } {
+  if (slug.endsWith(LISTING_SUFFIX.reverse)) {
+    return { slug: slug.slice(0, -LISTING_SUFFIX.reverse.length), finish: "reverseHolofoil" };
+  }
+  const { baseId, finish } = splitEditionCardId(slug);
+  return { slug: baseId, finish };
 }
 
 export function extractFinishMarketsFromPriceMap(
@@ -458,11 +520,21 @@ export function showCardFinish(card: TcgCard, finish: CardFinishId): TcgCard {
   // A 1st Edition print must never inherit the Unlimited price or its slabs.
   const priceIsAnotherPrints =
     isFirstEditionFinish(finish) && Boolean(listed) && listed?.ungradedUsd !== card.marketPriceUsd;
-  if (own !== finish || priceIsAnotherPrints) {
-    return applySelectedFinish(card, finish);
+  // What is known about every finish is for the switcher, not for the card shown.
+  const finishMarkets = card.finishMarkets?.map(({ id, label, shortLabel, ungradedUsd }) => ({
+    id,
+    label,
+    shortLabel,
+    ungradedUsd,
+  }));
+  if (own !== finish && listed?.market) {
+    return { ...applySelectedFinish(card, finish), ...listed.market, finish, finishMarkets };
   }
-  return card.finishMarkets?.length
-    ? { ...card, finish }
+  if (own !== finish || priceIsAnotherPrints) {
+    return applySelectedFinish({ ...card, finishMarkets }, finish);
+  }
+  return finishMarkets?.length
+    ? { ...card, finish, finishMarkets }
     : {
         ...card,
         finish,
@@ -514,9 +586,10 @@ export function applySelectedFinish(card: TcgCard, finish: CardFinishId): TcgCar
       grades: [],
       note: `Looking up ${FINISH_META[finish].label} population for this print.`,
     },
-    priceHistory: card.priceHistory,
-    // The move was measured on the finish the card already had.
-    weekMove: !card.finish || card.finish === finish ? card.weekMove : null,
+    // The chart, the comparison and the move are about the finish the card already had.
+    ...(!card.finish || card.finish === finish
+      ? {}
+      : { priceHistory: [], marketQuotes: undefined, weekMove: null }),
     marketHistory: undefined,
     historyUnavailable: undefined,
     priceConsensus:

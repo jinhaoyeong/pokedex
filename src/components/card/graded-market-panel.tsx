@@ -9,7 +9,7 @@ import { CardPopulationSheet } from "@/components/card/card-population-sheet";
 import { CardPriceComparison } from "@/components/card/card-price-comparison";
 import { CardRecentSales, type ListedSale } from "@/components/card/card-recent-sales";
 import { PriceChart } from "@/components/card/price-chart";
-import { filterSalesForFinish } from "@/lib/card-finish";
+import { filterSalesForFinish, finishListing } from "@/lib/card-finish";
 import { POKEINVEST_URL } from "@/lib/market/pokeinvest-credit";
 import { priceAtGrade, RAW_GRADE } from "@/lib/market/price-comparison";
 import { buildSlabTileGroups, openingGrade, tilesShowCensus } from "@/lib/market/slab-tiles";
@@ -46,7 +46,10 @@ function listingUrlOf(sale: SaleRecord) {
 /** Sales of this print and finish, newest first, with blanks filled so a row can always be drawn. */
 function listSales(card: TcgCard): ListedSale[] {
   const recorded = Array.isArray(card.recentSales) ? card.recentSales : [];
-  return filterSalesForFinish(recorded, card.finish)
+  // A reverse holo or 1st Edition has its own list, whatever a seller's title leaves out.
+  const own =
+    finishListing(card.finish) === "ordinary" ? filterSalesForFinish(recorded, card.finish) : recorded;
+  return own
     .filter(
       (sale) =>
         !PREVIEW_SALE_SOURCE_PATTERN.test(

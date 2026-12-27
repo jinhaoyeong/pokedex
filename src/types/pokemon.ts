@@ -108,8 +108,8 @@ export interface MarketQuote {
   source: string;
   grade: GradeLabel;
   priceUsd: number;
-  /** The marketplace's own going rate, or the median of copies that sold. */
-  basis: "market" | "sales";
+  /** The marketplace's own going rate, the median of copies that sold, or only what sellers ask. */
+  basis: "market" | "sales" | "asking";
   saleCount?: number;
   /** When the price was published, or the date of the newest sale. */
   asOf: string;
@@ -323,7 +323,29 @@ export interface CardFinishMarket {
   label: string;
   shortLabel: string;
   ungradedUsd: number;
+  /** Card page only: prices, grades and sales of this finish, when it is not the one on the card. */
+  market?: PrintMarket;
+  /** Nobody has looked this finish's grades up yet, and they can be. */
+  needsLookup?: boolean;
 }
+
+/** Everything on a card that belongs to one finish of it. */
+export type PrintMarket = Partial<
+  Pick<
+    TcgCard,
+    | "marketPriceUsd"
+    | "marketQuotes"
+    | "priceHistory"
+    | "weekMove"
+    | "gradedPrices"
+    | "recentSales"
+    | "activeListings"
+    | "psaPopulation"
+    | "gradingPopulation"
+    | "priceConsensus"
+    | "sources"
+  >
+>;
 
 export interface SaleRecord {
   date: string;

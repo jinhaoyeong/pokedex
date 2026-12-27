@@ -1,4 +1,5 @@
 import { isEstimatedGradePrice } from "@/lib/market/grade-row-merge";
+import { ASKING_PRICE_NOTE } from "@/lib/market/market-price-note";
 import { isPokeInvestSource } from "@/lib/market/pokeinvest-credit";
 import type { GradedPrice, MarketQuote, SaleRecord, TcgCard } from "@/types/pokemon";
 
@@ -49,7 +50,11 @@ function quoteFromGrade(price: GradedPrice): MarketQuote {
     source,
     grade: price.grade,
     priceUsd: price.value,
-    basis: isPokeInvestSource(price.source) ? "sales" : "market",
+    basis: isPokeInvestSource(price.source)
+      ? "sales"
+      : price.warning === ASKING_PRICE_NOTE
+        ? "asking"
+        : "market",
     // "Latest sale only": the price is one sale's, however many there were.
     ...(price.saleCount ? { saleCount: /^latest sale only/i.test(price.warning ?? "") ? 1 : price.saleCount } : {}),
     asOf: price.lastSoldAt ?? "",
@@ -115,7 +120,9 @@ export function formatMarketDate(value: string) {
 export function describeQuote(quote: MarketQuote) {
   const count = quote.saleCount ?? 0;
   return [
-    quote.basis === "market"
+    quote.basis === "asking"
+      ? ASKING_PRICE_NOTE
+      : quote.basis === "market"
       ? quote.source === "Cardmarket"
         ? "European trend price"
         : "Market price"

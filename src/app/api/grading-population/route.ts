@@ -3,8 +3,7 @@ import { NextResponse } from "next/server";
 import { parseCardFinishId } from "@/lib/card-finish";
 import { fetchGradingPopulations } from "@/lib/grading/population-service";
 import { applySnapshotPsaToGradingMarket } from "@/lib/market/market-snapshot-overlay.server";
-import { joinCardLookup } from "@/lib/market/live-market-lookup.server";
-import { readStoredCard } from "@/lib/market/stored-card-market.server";
+import { readOpenedCard } from "@/lib/market/stored-card-market.server";
 import {
   buildPopulationKey,
   readStoredPopulation,
@@ -70,8 +69,7 @@ export async function GET(request: Request) {
   ).toString()}`;
   /** The market crawler may hold a later census for this print. */
   const slug = params.get("slug")?.trim();
-  await joinCardLookup(slug);
-  const crawled = await readStoredCard(slug);
+  const crawled = await readOpenedCard(slug, parseCardFinishId(params.get("finish")));
   // An answer that misses a stored count must not be kept for an hour.
   const cacheControl = crawled ? EDGE_CACHE_CONTROL : "no-store";
   const withCrawledCensus = async (census: PsaPopulationSnapshot | null) => {

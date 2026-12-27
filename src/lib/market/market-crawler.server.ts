@@ -47,6 +47,7 @@ import {
   type PokeInvestPrices,
   type SetPrint,
 } from "@/lib/market/pokeinvest-provider";
+import { finishSlug } from "@/lib/card-finish";
 import { resolveJapanesePrintedNameToEnglishSync } from "@/lib/pokemon-name-db.server";
 import type { TcgdexCardBrief, TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
@@ -358,7 +359,7 @@ export async function crawlCard(
   sources: CrawlSources,
   nowMs = Date.now(),
 ): Promise<CrawlOutcome> {
-  const slug = canonicalSnapshotSlug(target.language, target.cardId);
+  const slug = finishSlug(canonicalSnapshotSlug(target.language, target.cardId), target.finish);
   const base = {
     slug,
     language: target.language,
@@ -430,12 +431,15 @@ export async function crawlCard(
 
   writeSnapshot(db, {
     ...base,
-    catalogSlug: catalog.id ? canonicalSnapshotSlug(target.language, catalog.id) : undefined,
+    catalogSlug: catalog.id
+      ? finishSlug(canonicalSnapshotSlug(target.language, catalog.id), target.finish)
+      : undefined,
     status,
     error: priceError,
     card,
     market,
-    momentumScore: market ? cardMomentumScore(withSnapshotMarket(card, market)) : 0,
+    // The landing lists cards, not each finish of them.
+    momentumScore: market && !target.finish ? cardMomentumScore(withSnapshotMarket(card, market)) : 0,
     psaStatus: lookup.status,
     psaError: lookup.error,
     psa,

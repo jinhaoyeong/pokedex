@@ -34,7 +34,7 @@ export async function GET(
   const slug = cardSlugFromParam((await context.params).slug);
   // v3 prevents a previously cached, incomplete Japanese browse/index card
   // from masking the strict official-detail identity handoff below.
-  const memoKey = `card:v8:${slug}`;
+  const memoKey = `card:v9:${slug}`;
   const memoized = readCachedResponse<Record<string, unknown>>(memoKey);
   // An open card page with nothing stored waits here for its first live lookup.
   const isLive = new URL(request.url).searchParams.get("live") === "1";

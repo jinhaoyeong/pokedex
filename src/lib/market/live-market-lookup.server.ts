@@ -6,7 +6,8 @@ import { after } from "next/server";
 import { isDatabaseConfigured } from "@/db/client";
 import { withCacheDb } from "@/db/safe-db";
 import { cardsCatalog, catalogPrices, marketSnapshots } from "@/db/schema";
-import { marketFromCatalogPrice } from "@/lib/market/catalog-market";
+import { finishListing, finishSlug, splitFinishSlug } from "@/lib/card-finish";
+import { marketAtFinish, marketFromCatalogPrice } from "@/lib/market/catalog-market";
 import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   crawlCard,
@@ -115,7 +116,15 @@ export function withinWait<T>(work: Promise<T>, waitMs: number): Promise<T | nul
 }
 
 export function targetFromCard(card: TcgCard): CrawlTarget | null {
-  const cardId = card.slug.includes("--") ? card.slug.split("--")[1] : card.slug;
+  const print = splitFinishSlug(card.slug);
+  const cardId = print.slug.includes("--") ? print.slug.split("--")[1] : print.slug;
+  // The name says "1st edition", and only the card whether that one is a holo.
+  const finish =
+    finishListing(print.finish) === "ordinary"
+      ? undefined
+      : finishListing(card.finish) === finishListing(print.finish)
+        ? card.finish
+        : print.finish!;
   if (
     (card.language !== "en" && card.language !== "ja") ||
     cardId.startsWith("official-") ||
@@ -124,8 +133,9 @@ export function targetFromCard(card: TcgCard): CrawlTarget | null {
     return null;
   }
   return {
-    slug: canonicalSnapshotSlug(card.language, cardId),
+    slug: finishSlug(canonicalSnapshotSlug(card.language, cardId), finish),
     cardId,
+    finish,
     language: card.language,
     setId: card.setId,
     collectorNumber: card.collectorNumber,
@@ -138,8 +148,9 @@ export function targetFromCard(card: TcgCard): CrawlTarget | null {
   };
 }
 
-export async function targetsFromCatalog(slugs: string[]): Promise<Map<string, CrawlTarget>> {
+export async function targetsFromCatalog(wanted: string[]): Promise<Map<string, CrawlTarget>> {
   const targets = new Map<string, CrawlTarget>();
+  const slugs = [...new Set(wanted.map((slug) => splitFinishSlug(slug).slug))];
   const rows = slugs.length
     ? await withCacheDb((db) =>
         db
@@ -178,6 +189,14 @@ export async function targetsFromCatalog(slugs: string[]): Promise<Map<string, C
       language,
       name: language === "ja" ? (localizedName ?? row.name) : row.name,
     });
+  }
+  for (const slug of wanted) {
+    const print = splitFinishSlug(slug);
+    const target = targets.get(print.slug);
+    if (print.finish && target) {
+      const isListedApart = finishListing(print.finish) !== "ordinary";
+      targets.set(slug, isListedApart ? { ...target, slug, finish: print.finish } : target);
+    }
   }
   return targets;
 }
@@ -231,7 +250,10 @@ export function openLookupDb(stored: Iterable<StoredSnapshot>): SnapshotDb {
       market: market ?? undefined,
       psa: psa ?? undefined,
       psaStatus: psa ? "ok" : undefined,
-      momentumScore: market ? cardMomentumScore(withSnapshotMarket(card, market)) : 0,
+      momentumScore:
+        market && !splitFinishSlug(card.slug).finish
+          ? cardMomentumScore(withSnapshotMarket(card, market))
+          : 0,
     });
     // Our own earlier prices, which a week's move is measured against.
     for (const point of market?.priceHistory ?? []) {
@@ -571,11 +593,13 @@ export async function lookUpTilePrices(
     loadCatalogPrices(unseen, 2_000),
   ]);
   for (const [slug, target] of catalog) {
-    const market = marketFromCatalogPrice(daily.get(slug), {
-      name: target.name,
-      rarity: target.rarity ?? "",
-      marketPriceUsd: 0,
-    });
+    const market = target.finish
+      ? marketAtFinish(daily.get(slug), target.finish)
+      : marketFromCatalogPrice(daily.get(slug), {
+          name: target.name,
+          rarity: target.rarity ?? "",
+          marketPriceUsd: 0,
+        });
     if (market) {
       prices[slug] = market;
       catalog.delete(slug);

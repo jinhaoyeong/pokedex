@@ -11,6 +11,7 @@ import { CardDetailImage } from "@/components/card/card-detail-image";
 import { CardFinishSwitcher } from "@/components/card/card-finish-switcher";
 import { CardGradingMarketProvider } from "@/components/card/card-grading-market-context";
 import { CardMarketPrice } from "@/components/card/card-market-price";
+import { CardMarketSkeleton } from "@/components/card/card-market-skeleton";
 import { GradedMarketPanel } from "@/components/card/graded-market-panel";
 import { AddToPortfolioButton } from "@/components/portfolio/add-to-portfolio-button";
 import { formatCardDisplayName, formatSetDisplayName, isEnglish } from "@/lib/card-display-name";
@@ -20,6 +21,7 @@ import {
   shouldShowFinishSwitcher,
   showCardFinish,
 } from "@/lib/card-finish";
+import { useFinishMarket } from "@/hooks/use-finish-market";
 import { buildSetSearchHref } from "@/lib/set-search-href";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
@@ -43,8 +45,8 @@ function SectionHeading({
   );
 }
 
-export function CardDetailView({ card }: { card: TcgCard }) {
-  const availableFinishes = (card.finishMarkets ?? []).map((market) => market.id);
+export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
+  const availableFinishes = (pageCard.finishMarkets ?? []).map((market) => market.id);
   const [selectedFinish, setSelectedFinish] = useState<CardFinishId>(() => {
     const requested =
       typeof window === "undefined"
@@ -53,8 +55,12 @@ export function CardDetailView({ card }: { card: TcgCard }) {
     if (requested && (availableFinishes.length === 0 || availableFinishes.includes(requested))) {
       return requested;
     }
-    return card.finish ?? inferPrimaryFinish(card.rarity, availableFinishes, card.englishName ?? card.name);
+    return (
+      pageCard.finish ??
+      inferPrimaryFinish(pageCard.rarity, availableFinishes, pageCard.englishName ?? pageCard.name)
+    );
   });
+  const { card, isLoading: isFinishLoading } = useFinishMarket(pageCard, selectedFinish);
   const displayCard = useMemo(
     () => showCardFinish(card, selectedFinish),
     [card, selectedFinish],
@@ -117,7 +123,11 @@ export function CardDetailView({ card }: { card: TcgCard }) {
   ].filter(Boolean);
 
   return (
-    <CardGradingMarketProvider key={`${card.slug}:${selectedFinish}`} card={displayCard}>
+    <CardGradingMarketProvider
+      key={`${card.slug}:${selectedFinish}:${isFinishLoading}`}
+      card={displayCard}
+      isWaiting={isFinishLoading}
+    >
       <main className="app-main app-frame card-detail-main flex w-full flex-col">
         <nav
           aria-label="Card detail breadcrumb"
@@ -227,7 +237,11 @@ export function CardDetailView({ card }: { card: TcgCard }) {
             title="Price, grades and population"
             description="Pick a grade to see its price, chart, sources and sales."
           />
-          <GradedMarketPanel key={`${displayCard.slug}:${selectedFinish}`} card={displayCard} />
+          {isFinishLoading ? (
+            <CardMarketSkeleton />
+          ) : (
+            <GradedMarketPanel key={`${displayCard.slug}:${selectedFinish}`} card={displayCard} />
+          )}
         </section>
 
         <section className="space-y-4 sm:space-y-5">

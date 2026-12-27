@@ -1,6 +1,11 @@
+import { ASKING_PRICE_NOTE } from "@/lib/market/market-price-note";
 import {
   attachFinishMarketsToCard,
   extractFinishIdsFromTcgdexVariants,
+  extractFinishMarketsFromPriceMap,
+  finishListing,
+  finishSlug,
+  isSameFinish,
   parseCardFinishId,
 } from "@/lib/card-finish";
 import type { TcgdexCardResponse } from "@/lib/pokemon-tcg/api-types";
@@ -60,6 +65,8 @@ export type CrawlTarget = {
   supertype: string | null;
   imageUrl: string | null;
   releaseYear: number | null;
+  /** Set for a finish that is listed apart from the card, such as its reverse holo. */
+  finish?: CardFinishId;
 };
 
 export type SnapshotPriceSource = "tcgplayer" | "cardmarket";
@@ -182,6 +189,11 @@ export function tcgplayerQuote(priceUsd: number, asOf: string, productId?: numbe
   };
 }
 
+/** TCGplayer has one "1st Edition" and one ordinary holo, whatever we call them. */
+function isTcgplayerFinish(sold: CardFinishId | null, wanted: CardFinishId) {
+  return finishListing(wanted) === "first" ? finishListing(sold) === "first" : isSameFinish(sold, wanted);
+}
+
 /**
  * Reads one marketplace price for the print's primary finish. TCGPlayer wins
  * because it is quoted in USD; Cardmarket fills prints TCGPlayer does not list.
@@ -195,8 +207,8 @@ export function quoteFromTcgdexCard(
   const tcgplayer = (card.pricing?.tcgplayer ?? {}) as TcgplayerBlock;
   const cardmarket = (card.pricing?.cardmarket ?? {}) as CardmarketBlock;
   const cardmarketFresh =
-    // Cardmarket's plain fields describe the base print, never the reverse holo.
-    finish !== "reverseHolofoil" &&
+    // Cardmarket's plain fields describe the base print, never a reverse holo or 1st Edition.
+    finishListing(finish) === "ordinary" &&
     isFreshTimestamp(cardmarket.updated, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs);
   const cardmarketUsd = cardmarketFresh ? positive(cardmarket.trend) * EUR_TO_USD : 0;
 
@@ -204,7 +216,7 @@ export function quoteFromTcgdexCard(
   let productId = 0;
   if (isFreshTimestamp(tcgplayer.updated, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)) {
     for (const [key, bucket] of Object.entries(tcgplayer)) {
-      if (parseCardFinishId(key) === finish && bucket && typeof bucket === "object") {
+      if (isTcgplayerFinish(parseCardFinishId(key), finish) && bucket && typeof bucket === "object") {
         const priced = bucket as { marketPrice?: number; market?: number; productId?: number };
         tcgplayerUsd = positive(priced.marketPrice) || positive(priced.market);
         productId = positive(priced.productId);
@@ -328,10 +340,13 @@ export function buildSnapshotCard(input: {
     normalizeTcgdexImageUrl(target.imageUrl ?? undefined) ||
     "/icon.svg";
 
-  return attachFinishMarketsToCard(
+  const priceMap = catalog.pricing?.tcgplayer;
+  // TCGdex marks many holos as also sold plain. Where there are prices, they decide.
+  const isPriced = extractFinishMarketsFromPriceMap(priceMap).some((market) => market.ungradedUsd > 0);
+  const card = attachFinishMarketsToCard(
     {
       id: target.cardId,
-      slug: canonicalSnapshotSlug(language, target.cardId),
+      slug: finishSlug(canonicalSnapshotSlug(language, target.cardId), target.finish),
       language,
       languageLabel: LANGUAGE_LABELS[language],
       name: formatBilingualName(target.name, englishName),
@@ -362,10 +377,11 @@ export function buildSnapshotCard(input: {
       sources: [],
     },
     {
-      priceMap: catalog.pricing?.tcgplayer,
-      variantIds: extractFinishIdsFromTcgdexVariants(catalog.variants),
+      priceMap,
+      variantIds: isPriced ? [] : extractFinishIdsFromTcgdexVariants(catalog.variants),
     },
   );
+  return target.finish ? { ...card, finish: target.finish } : card;
 }
 
 export type SnapshotMarket = {
@@ -377,7 +393,10 @@ export type SnapshotMarket = {
   priceHistory: PricePoint[];
   /** Absent on rows stored before every marketplace's price was kept. */
   quotes?: MarketQuote[];
+  /** Set when the price is only what sellers ask. */
+  isAsking?: boolean;
 };
+
 
 export type SnapshotPsa = {
   /** Prices at every grade; other grading companies are included when known. */
@@ -456,7 +475,8 @@ export function applySnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgC
 export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCard {
   // Tiles built from a bare TCGdex listing say `normal` with no price, which
   // means "unknown", not "the non-holo print".
-  const unknownFinish = card.finish === "normal" && !hasRealPrice(card);
+  // "holo" without one was guessed from the rarity.
+  const unknownFinish = finishListing(card.finish) === "ordinary" && !hasRealPrice(card);
   if (card.finish && card.finish !== market.finish && !unknownFinish) {
     return card;
   }
@@ -480,6 +500,7 @@ export function withSnapshotMarket(card: TcgCard, market: SnapshotMarket): TcgCa
     evidenceType: "catalog",
     confidence: "medium",
     confidenceScore: 0.64,
+    ...(market.isAsking ? { warning: ASKING_PRICE_NOTE } : {}),
   };
 
   return {

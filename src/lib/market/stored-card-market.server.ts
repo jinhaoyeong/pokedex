@@ -4,7 +4,8 @@ import { withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
 import { withEnglishName } from "@/lib/english-card-name.server";
 import { hasPokeInvestKey } from "@/lib/market/pokeinvest-provider";
 import { applySlabEstimatesToCard } from "@/lib/market/apply-slab-estimates.server";
-import { marketFromCatalogPrice, withSoldFinish, type CatalogPrice } from "@/lib/market/catalog-market";
+import { applySelectedFinish, finishListing, finishSlug, isSameFinish } from "@/lib/card-finish";
+import { withKnownFinishes, type CatalogPrice } from "@/lib/market/catalog-market";
 import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   isCardLookupDue,
@@ -14,10 +15,14 @@ import {
   refreshIfStale,
   withinWait,
 } from "@/lib/market/live-market-lookup.server";
-import { applyMarketSnapshotToCard } from "@/lib/market/market-snapshot-overlay.server";
+import {
+  applyMarketSnapshotToCard,
+  printMarketOf,
+  storedSlugsOf,
+} from "@/lib/market/market-snapshot-overlay.server";
 import { CARD_READ_TIMEOUT_MS, loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
 import { isRarityDerivedSource } from "@/lib/market/slab-estimate-v1";
-import type { TcgCard } from "@/types/pokemon";
+import type { CardFinishId, CardFinishMarket, PrintMarket, TcgCard } from "@/types/pokemon";
 
 /**
  * Catalog rows can carry slab prices, counts and a consensus saved by some
@@ -35,9 +40,9 @@ function withoutSavedMarket(card: TcgCard): TcgCard {
   };
 }
 
-/** One card's stored row. Null when the database did not answer, so nothing may be concluded from it. */
-export async function readStoredCard(slug: string | null | undefined) {
-  return slug ? loadSnapshots([slug], { timeoutMs: CARD_READ_TIMEOUT_MS }) : new Map();
+/** Stored rows for one page. Null when the database did not answer, so nothing may be concluded from it. */
+async function readStoredRows(slugs: string[]) {
+  return loadSnapshots(slugs, { timeoutMs: CARD_READ_TIMEOUT_MS });
 }
 
 /** With a raw price in hand, slab prices are worth less of a wait. */
@@ -45,7 +50,7 @@ const SHORT_WAIT_MS = 2_500;
 
 type StartedRead = {
   slug: string;
-  snapshots: ReturnType<typeof readStoredCard>;
+  snapshots: ReturnType<typeof readStoredRows>;
   daily?: Promise<Map<string, CatalogPrice>>;
 };
 
@@ -53,7 +58,7 @@ type StartedRead = {
 export function startStoredRead(slug: string): StartedRead {
   return {
     slug,
-    snapshots: readStoredCard(slug).catch(() => null),
+    snapshots: readStoredRows(storedSlugsOf(slug)).catch(() => null),
     daily: loadCatalogPrices([slug], CARD_READ_TIMEOUT_MS).catch(() => new Map()),
   };
 }
@@ -99,14 +104,13 @@ export async function withStoredMarket(
     return { card: bare, complete: false };
   }
   const finished = async (rows: typeof snapshots): Promise<StoredMarket> => ({
-    card: await applySlabEstimatesToCard(await applyMarketSnapshotToCard(bare, rows, daily), {
-      isTcgplayerMatch: Boolean(daily),
-    }),
+    card: await withFinishedPrints(await applyMarketSnapshotToCard(bare, rows, daily), rows, daily),
     complete: true,
   });
 
   const stored = snapshots.get(card.slug);
-  const hasPrice = Boolean(marketFromCatalogPrice(daily, withSoldFinish(bare, daily)));
+  // Without a stored row this is the daily price of the finish the page opens on.
+  const hasPrice = (await applyMarketSnapshotToCard(bare, new Map(), daily)).marketPriceUsd > 0;
   if (await isCardLookupDue(card, stored, { hasPrice })) {
     return {
       card: await applyMarketSnapshotToCard(bare, snapshots, daily),
@@ -123,7 +127,7 @@ export async function withStoredMarket(
           bare = withoutSavedMarket(withEnglishName(detailed));
         }
         if (found) {
-          return finished(new Map([[card.slug, found]]));
+          return finished(new Map([...snapshots, [card.slug, found]]));
         }
         // Still running means its answer is on the way, so nothing is guessed yet.
         return (await isCardLookupDue(card, stored, { hasPrice }))
@@ -138,10 +142,112 @@ export async function withStoredMarket(
     : market;
 }
 
+type PricedFinish = { card: TcgCard; isLookupDue: boolean };
+
+/** One finish of a card as if it were the card, so estimates and lookups treat it as its own print. */
+async function readFinish(
+  card: TcgCard,
+  market: CardFinishMarket,
+  rows: NonNullable<Awaited<ReturnType<typeof readStoredRows>>>,
+): Promise<PricedFinish> {
+  const print = {
+    ...applySelectedFinish(card, market.id),
+    ...market.market,
+    finishMarkets: [market],
+    slug: finishSlug(card.slug, market.id),
+  };
+  const isListedApart = finishListing(market.id) !== finishListing(card.finish);
+  return {
+    card: print,
+    isLookupDue:
+      isListedApart && (await isCardLookupDue(print, rows.get(print.slug), { hasPrice: true })),
+  };
+}
+
+/**
+ * The card with estimates where no real grade is known, for every finish it has.
+ * A finish nobody looked up yet stays without: its real grades are asked for as
+ * soon as it is chosen, and a guess shown first would look like a wrong price.
+ */
+async function withFinishedPrints(
+  card: TcgCard,
+  rows: NonNullable<Awaited<ReturnType<typeof readStoredRows>>>,
+  daily?: CatalogPrice,
+): Promise<TcgCard> {
+  const isTcgplayerMatch = Boolean(daily);
+  const [main, finishMarkets] = await Promise.all([
+    applySlabEstimatesToCard(card, { isTcgplayerMatch }),
+    Promise.all(
+      (card.finishMarkets ?? []).map(async (market): Promise<CardFinishMarket> => {
+        if (!market.market) {
+          return market;
+        }
+        const finish = await readFinish(card, market, rows);
+        return finish.isLookupDue
+          ? { ...market, needsLookup: true }
+          : {
+              ...market,
+              market: printMarketOf(await applySlabEstimatesToCard(finish.card, { isTcgplayerMatch })),
+            };
+      }),
+    ),
+  ]);
+  return { ...main, ...(finishMarkets.length ? { finishMarkets } : {}) };
+}
+
+/**
+ * Looks up a finish somebody chose on an open card page: its own grades, counts
+ * and sales, which are stored apart from the card's. Null when the card is not
+ * sold in it or the database did not answer.
+ */
+export async function lookUpFinish(
+  found: TcgCard,
+  finish: CardFinishId,
+  waitMs = LOOKUP_WAIT_MS,
+): Promise<{ market: PrintMarket; complete: boolean } | null> {
+  const card = withoutSavedMarket(withEnglishName(found));
+  const read = startStoredRead(card.slug);
+  const [rows, dailyPrices] = await Promise.all([read.snapshots, read.daily]);
+  const daily = dailyPrices?.get(card.slug);
+  if (!rows) {
+    return null;
+  }
+  const known = withKnownFinishes(card, { daily, stored: rows.get(card.slug) });
+  if (!known.finishMarkets?.some((market) => isSameFinish(market.id, finish))) {
+    return null;
+  }
+  const answer = async (snapshots: typeof rows) => {
+    const priced = await applyMarketSnapshotToCard(card, snapshots, daily);
+    const market = priced.finishMarkets?.find((sold) => isSameFinish(sold.id, finish));
+    return market?.market ? { priced, market } : null;
+  };
+  const stored = await answer(rows);
+  if (!stored) {
+    return null;
+  }
+  const print = await readFinish(stored.priced, stored.market, rows);
+  const looked = print.isLookupDue
+    ? await lookUpCard(print.card, rows.get(print.card.slug), waitMs)
+    : null;
+  const latest = looked ? await answer(new Map([...rows, [print.card.slug, looked]])) : stored;
+  const finished = await readFinish(latest!.priced, latest!.market, rows);
+  // Still running means real grades are on the way, so none are guessed.
+  const isRunning = print.isLookupDue && !looked && (await isCardLookupDue(print.card, rows.get(print.card.slug), { hasPrice: true }));
+  return {
+    complete: !isRunning,
+    market: printMarketOf(
+      isRunning
+        ? finished.card
+        : await applySlabEstimatesToCard(finished.card, { isTcgplayerMatch: Boolean(daily) }),
+    ),
+  };
+}
+
 /** The stored row for a request the open card page makes, which also keeps the row current. */
-export async function readOpenedCard(slug: string | null | undefined) {
-  await joinCardLookup(slug);
-  const stored = await readStoredCard(slug);
-  refreshIfStale(slug ? stored?.get(slug) : undefined);
+export async function readOpenedCard(slug: string | null | undefined, finish?: CardFinishId | null) {
+  const own = slug ? finishSlug(slug, finish) : null;
+  await joinCardLookup(own);
+  const stored = own ? await readStoredRows([own]) : new Map();
+  refreshIfStale(own ? stored?.get(own) : undefined);
   return stored;
 }

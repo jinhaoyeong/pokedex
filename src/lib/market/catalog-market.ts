@@ -1,4 +1,15 @@
-import { standardFinishesForRarity } from "@/lib/card-finish";
+import {
+  CARD_FINISH_ORDER,
+  finishListing,
+  finishMarket,
+  inferPrimaryFinish,
+  isInherentHoloPrint,
+  isKnownRarity,
+  isSameFinish,
+  setHasFirstEditionPrints,
+  splitFinishSlug,
+  standardFinishesForRarity,
+} from "@/lib/card-finish";
 import {
   isFreshTimestamp,
   resolveWeekMove,
@@ -6,7 +17,7 @@ import {
   tcgplayerQuote,
   type SnapshotMarket,
 } from "@/lib/market/market-snapshot";
-import { hasRealPrice } from "@/lib/market/stored-price";
+import { hasEvidencedPrice, hasGuessedPrice, hasRealPrice } from "@/lib/market/stored-price";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
 /** TCGplayer's price for one finish, with the last days' prices so a week's move can be measured. */
@@ -68,14 +79,18 @@ function priceOf(prices: CatalogPrices, finish: CardFinishId) {
 type FinishFacts = Pick<TcgCard, "finish" | "rarity" | "name" | "marketPriceUsd"> &
   Partial<Pick<TcgCard, "sources" | "priceConsensus" | "gradedPrices">>;
 
+/** The name of a 1st Edition: TCGplayer sells both kinds as plain "1st Edition". */
+function firstEditionOf(rarity: string, name: string): CardFinishId {
+  return /common|rare/i.test(rarity)
+    ? standardFinishesForRarity(`1st Edition ${rarity}`, name)[0]
+    : "firstEditionHolofoil";
+}
+
 /** Null unless 1st Edition is all there is and the card has no price of another finish yet. */
 function firstEditionFinish(price: CatalogPrice | undefined, card: FinishFacts): CardFinishId | null {
-  if (!price?.isOnlyFirstEdition || hasRealPrice(card)) {
-    return null;
-  }
-  return /common|rare/i.test(card.rarity)
-    ? standardFinishesForRarity(`1st Edition ${card.rarity}`, card.name)[0]
-    : "firstEditionHolofoil";
+  return price?.isOnlyFirstEdition && !hasRealPrice(card)
+    ? firstEditionOf(card.rarity, card.name)
+    : null;
 }
 
 /** The finish on the page, or the one the card is usually sold in when the page does not know. */
@@ -94,32 +109,123 @@ function pickFinish(prices: CatalogPrices, card: FinishFacts) {
   return usual.find((finish) => finish !== "reverseHolofoil" && prices[finish]) ?? null;
 }
 
+/** A card's stored row, as far as its finishes go. */
+type StoredPrint = { card: TcgCard; market: SnapshotMarket | null };
+
 /**
- * Catalog cards without a price carry a guessed finish. One guessed to be holo
- * that is only sold as an ordinary card is an ordinary card.
+ * The finishes a card is really sold in, with the price of each, and the one the
+ * page opens on. Catalogs guess them from the rarity, and a plain "Rare" can be
+ * either: guessed wrong, a card's own prices and grades look like another print's
+ * and are never shown. So sales decide, then our stored copy, and a guess only
+ * names the card's one finish, never a choice of them.
  */
-export function withSoldFinish(card: TcgCard, price: CatalogPrice | undefined): TcgCard {
-  const firstEdition = firstEditionFinish(price, card);
-  if (firstEdition) {
-    return { ...card, finish: firstEdition };
+export function withKnownFinishes(
+  card: TcgCard,
+  { daily, stored }: { daily?: CatalogPrice; stored?: StoredPrint | null },
+  /** A list with a tile for each edition: the 1st Edition is not repeated on the other one's. */
+  { isTile = false, nowMs = Date.now() } = {},
+): TcgCard {
+  const own = splitFinishSlug(card.slug);
+  if (own.finish) {
+    // The address names the print. Only whether its 1st Edition is a holo can be corrected.
+    const isPlain = daily?.prices.normal && !priceOf(daily.prices, "holofoil");
+    return isPlain && card.finish === "firstEditionHolofoil"
+      ? {
+          ...card,
+          finish: "firstEditionNormal",
+          finishMarkets: card.finishMarkets?.map((market) =>
+            market.id === "firstEditionHolofoil"
+              ? finishMarket("firstEditionNormal", market.ungradedUsd)
+              : market,
+          ),
+        }
+      : card;
   }
-  const isGuess = card.finish === "holofoil" && !hasRealPrice(card);
-  return isGuess && price?.prices.normal && !priceOf(price.prices, "holofoil")
-    ? { ...card, finish: "normal" }
-    : card;
+
+  const name = card.englishName ?? card.name;
+  const rarity = [card.rarity, stored?.card.rarity].find(isKnownRarity) ?? "";
+  const sold = new Map<CardFinishId, number>();
+  const add = (finish: CardFinishId, usd: number) => {
+    const id = finish === "unlimitedHolofoil" ? "holofoil" : finish;
+    sold.set(id, sold.get(id) || usd);
+  };
+  const isCurrent = isFreshTimestamp(daily?.asOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs);
+  for (const [finish, price] of Object.entries(daily?.prices ?? {}) as Array<[CardFinishId, FinishHistory]>) {
+    add(finish, isCurrent ? price.usd : 0);
+  }
+  for (const market of stored?.card.finishMarkets ?? []) {
+    if (market.ungradedUsd > 0) {
+      add(market.id, stored?.market ? market.ungradedUsd : 0);
+    }
+  }
+  const isOrdinary = (finish: CardFinishId) => finishListing(finish) === "ordinary";
+  if (stored?.market && isOrdinary(stored.market.finish) && ![...sold.keys()].some(isOrdinary)) {
+    add(stored.market.finish, stored.market.priceUsd);
+  }
+  if (!sold.size && stored?.card.finish) {
+    add(stored.card.finish, 0);
+  }
+  if (!sold.size) {
+    for (const market of card.finishMarkets ?? []) {
+      if (market.ungradedUsd > 0) {
+        add(market.id, market.ungradedUsd);
+      }
+    }
+  }
+  if (!sold.size) {
+    add(inferPrimaryFinish(rarity, standardFinishesForRarity(rarity, name), name), 0);
+  }
+
+  const firstUsd = sold.get("firstEditionHolofoil") ?? sold.get("firstEditionNormal");
+  sold.delete("firstEditionHolofoil");
+  sold.delete("firstEditionNormal");
+  const hasEditions = card.language === "en" && setHasFirstEditionPrints(card);
+  const isListedApart =
+    isTile && !card.finishMarkets?.some((market) => finishListing(market.id) === "first");
+  const isOneWay = isInherentHoloPrint(rarity, name);
+  if (isOneWay && sold.size) {
+    // Whatever a marketplace files it under, it is the one foil print.
+    const usd = sold.get("holofoil") || sold.get("normal") || sold.get("reverseHolofoil") || 0;
+    sold.clear();
+    sold.set("holofoil", usd);
+  }
+  const wantsFirst = isOneWay ? hasEditions && firstUsd : firstUsd !== undefined || hasEditions;
+  if (!sold.size && card.language === "en") {
+    // English sets always have an Unlimited print too, at quite another price.
+    sold.set(/\bholo\b/i.test(rarity) || isOneWay ? "holofoil" : "normal", 0);
+  }
+  if (!sold.size || (wantsFirst && !isListedApart)) {
+    const first = !sold.size
+      ? firstEditionOf(rarity, name)
+      : sold.has("normal") && !sold.has("holofoil")
+        ? "firstEditionNormal"
+        : "firstEditionHolofoil";
+    sold.set(first, firstUsd ?? 0);
+  }
+
+  const finish = inferPrimaryFinish(rarity, [...sold.keys()], name);
+  const keepsPrice =
+    !card.finish || isSameFinish(card.finish, finish) || hasGuessedPrice(card) || hasEvidencedPrice(card);
+  return {
+    ...card,
+    finish,
+    finishMarkets: CARD_FINISH_ORDER.filter((id) => sold.has(id)).map((id) =>
+      finishMarket(id, sold.get(id)!),
+    ),
+    marketPriceUsd: keepsPrice ? card.marketPriceUsd : 0,
+  };
 }
 
-/** The daily TCGplayer price in the shape stored lookups use, or null when there is none to show. */
-export function marketFromCatalogPrice(
+/** TCGplayer's daily price of one finish, or null when it does not sell it or the price is old. */
+export function marketAtFinish(
   price: CatalogPrice | undefined,
-  card: FinishFacts,
+  finish: CardFinishId,
   nowMs = Date.now(),
 ): SnapshotMarket | null {
   if (!price || !isFreshTimestamp(price.asOf, SNAPSHOT_PRICE_MAX_AGE_MS, nowMs)) {
     return null;
   }
-  const finish = firstEditionFinish(price, card) ?? pickFinish(price.prices, card);
-  const found = finish && priceOf(price.prices, finish);
+  const found = priceOf(price.prices, finish);
   if (!found) {
     return null;
   }
@@ -139,4 +245,33 @@ export function marketFromCatalogPrice(
       pointType: "guide-snapshot" as const,
     })),
   };
+}
+
+/** The daily price of the finish a card was given by `withKnownFinishes`. */
+export function marketOfKnownFinish(
+  price: CatalogPrice | undefined,
+  card: Pick<TcgCard, "finish" | "finishMarkets">,
+  nowMs = Date.now(),
+): SnapshotMarket | null {
+  const { finish } = card;
+  if (!finish) {
+    return null;
+  }
+  const own = marketAtFinish(price, finish, nowMs);
+  if (own || finish !== "holofoil" || (card.finishMarkets?.length ?? 0) > 1) {
+    return own;
+  }
+  // A card that only comes one way can be filed under any finish.
+  const filed = marketAtFinish(price, "normal", nowMs) ?? marketAtFinish(price, "reverseHolofoil", nowMs);
+  return filed && { ...filed, finish };
+}
+
+/** The same for the finish a card has, or is usually sold in when that is not known. */
+export function marketFromCatalogPrice(
+  price: CatalogPrice | undefined,
+  card: FinishFacts,
+  nowMs = Date.now(),
+): SnapshotMarket | null {
+  const finish = price && (firstEditionFinish(price, card) ?? pickFinish(price.prices, card));
+  return finish ? marketAtFinish(price, finish, nowMs) : null;
 }

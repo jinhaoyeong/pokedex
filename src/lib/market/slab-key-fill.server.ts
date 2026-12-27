@@ -4,6 +4,7 @@ import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import { withCacheDb } from "@/db/safe-db";
 import { catalogPrices, marketSnapshots, tcgplayerGroups } from "@/db/schema";
+import { finishSlug, splitFinishSlug } from "@/lib/card-finish";
 import {
   canMatch,
   eachLimited,
@@ -283,7 +284,18 @@ async function buySet(
           .where(inArray(catalogPrices.productId, [...new Set(rows.map((row) => Number(row.tcgplayer_id)))])),
       )
     : [];
-  const productOf = new Map((products ?? []).map(({ slug, productId }) => [slug, productId]));
+  // A set's answer lists reverse holos too, each under its card's product number.
+  const hasReverse = new Set(
+    rows.filter((row) => /\[reverse holo\]/i.test(row.name)).map((row) => Number(row.tcgplayer_id)),
+  );
+  const productOf = new Map(
+    (products ?? []).flatMap(({ slug, productId }): Array<[string, number]> => [
+      [slug, productId],
+      ...(hasReverse.has(productId)
+        ? [[finishSlug(slug, "reverseHolofoil"), productId] as [string, number]]
+        : []),
+    ]),
+  );
   // A wanted card the set has no prices for is stored as asked about, or it would be bought again.
   const offerFor: OfferFor = (slug, card) => {
     const product = productOf.get(slug);
@@ -301,7 +313,9 @@ async function buySet(
       : null;
   };
   return storeOffers([...new Set([...productOf.keys(), ...wanted])], offerFor, {
-    fetchCatalogCard: async (target) => records.get(target.slug) ?? patientCatalog(target),
+    // A reverse holo is on the same catalog record as its card.
+    fetchCatalogCard: async (target) =>
+      records.get(splitFinishSlug(target.slug).slug) ?? patientCatalog(target),
   });
 }
 

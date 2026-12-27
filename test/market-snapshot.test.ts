@@ -239,7 +239,7 @@ test("a tile linked by its TCGdex id still finds the stored row", async () => {
   assert.equal(readSnapshots(["sv8-238"]).get("sv8-238")?.market?.priceUsd, 120);
 });
 
-test("an unpriced tile with a placeholder finish takes the stored price, other finishes do not", async () => {
+test("a tile whose finish was only guessed takes the stored finish and price", async () => {
   await crawlCard(db, target(), sources(catalog({ usd: 120 })), NOW);
   const bare = readSnapshots(["sv8-238"]).get("sv8-238")!.card;
   const tile = async (finish: "normal" | "reverseHolofoil", marketPriceUsd: number) =>
@@ -248,8 +248,9 @@ test("an unpriced tile with a placeholder finish takes the stored price, other f
     ]))[0].card;
   assert.equal((await tile("normal", 0)).marketPriceUsd, 120);
   assert.equal((await tile("normal", 0)).finish, "holofoil");
-  assert.equal((await tile("normal", 4)).marketPriceUsd, 4);
-  assert.equal((await tile("reverseHolofoil", 0)).marketPriceUsd, 0);
+  // Nobody sells this card in either of these, so both were guesses.
+  assert.equal((await tile("normal", 4)).marketPriceUsd, 120);
+  assert.equal((await tile("reverseHolofoil", 0)).finish, "holofoil");
 });
 
 test("one odd sale cannot inflate the week move past the trend", () => {
@@ -478,18 +479,13 @@ test("card detail reads stored PSA prices and population", async () => {
   assert.equal(card.psaPopulation.totalCertified, 900);
   assert.equal(card.marketPriceUsd, 120);
 
-  const reverse = await applyMarketSnapshotToCard({
-    ...bare,
-    finish: "reverseHolofoil",
-    marketPriceUsd: 7,
-  });
-  assert.equal(reverse.marketPriceUsd, 7);
-  assert.equal(reverse.psaPopulation.status, "pending");
-
-  // An unpriced catalog card only guesses "normal", so it still gets both.
-  const guessed = await applyMarketSnapshotToCard({ ...bare, finish: "normal", marketPriceUsd: 0 });
-  assert.equal(guessed.finish, "holofoil");
-  assert.equal(guessed.psaPopulation.totalCertified, 900);
+  // The finish on a catalog card can be a guess, and it still gets both.
+  for (const finish of ["normal", "reverseHolofoil"] as const) {
+    const guessed = await applyMarketSnapshotToCard({ ...bare, finish, marketPriceUsd: 0 });
+    assert.equal(guessed.finish, "holofoil");
+    assert.equal(guessed.marketPriceUsd, 120);
+    assert.equal(guessed.psaPopulation.totalCertified, 900);
+  }
 });
 
 test("a card page shows stored prices, never ones saved by an earlier view", async () => {

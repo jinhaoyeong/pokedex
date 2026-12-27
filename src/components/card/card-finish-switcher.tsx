@@ -24,7 +24,7 @@ export function CardFinishSwitcher({
       <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
         Print finish
       </p>
-      <div className="segment-control mt-1.5 flex-wrap gap-1.5">
+      <div className="segment-control cd-finishes mt-1.5">
         {finishes.map((finish) => {
           const isActive = finish.id === selected;
 
@@ -40,9 +40,11 @@ export function CardFinishSwitcher({
               {finish.ungradedUsd > 0 ? (
                 <ClientPrice
                   amountUsd={finish.ungradedUsd}
-                  className="ml-1 text-[10px] font-semibold opacity-80"
+                  className="cd-finish-price"
                 />
-              ) : null}
+              ) : (
+                <span className="cd-finish-price">No price yet</span>
+              )}
             </button>
           );
         })}
