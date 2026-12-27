@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import { useMemo, useRef, useState } from "react";
 
+import { CardPicture } from "@/components/card/card-picture";
 import { ClientPrice } from "@/components/client-price";
 import { usePrintOnView } from "@/components/fx/use-print-on-view";
 import { BinderIcon } from "@/components/portfolio/binder-icons";
@@ -237,13 +237,11 @@ function HighlightCell({
       <div className="bx-highlight-id">
         <span className="bx-thumb">
           {item.image ? (
-            <Image
+            <CardPicture
               src={item.image}
+              slug={item.slug}
               alt={formatCardDisplayName(item)}
-              fill
               sizes="56px"
-              unoptimized
-              className="object-contain"
             />
           ) : null}
         </span>

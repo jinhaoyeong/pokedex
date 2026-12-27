@@ -132,6 +132,7 @@ function SearchResultTile({
         >
           <ListCardImage
             src={result.card.image}
+            slug={result.card.slug}
             alt={title}
             priority={index < SEARCH_RESULT_EAGER_IMAGE_COUNT}
             setCode={result.card.setCode}
@@ -143,7 +144,9 @@ function SearchResultTile({
         <p className="search-result-title line-clamp-2">{title}</p>
         <p className="search-result-set min-w-0">
           <SearchSetNameLink card={result.card}>{formatSetDisplayName(result.card)}</SearchSetNameLink>
-          <span className="search-result-number">#{result.card.collectorNumber}</span>
+          {result.card.collectorNumber ? (
+            <span className="search-result-number">#{result.card.collectorNumber}</span>
+          ) : null}
         </p>
         <div className="search-result-attributes">
           {result.card.rarity ? (

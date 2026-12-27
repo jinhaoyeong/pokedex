@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-
+import { soldCardPicture, useCardPicture } from "@/hooks/use-card-picture";
 import { listCardImageDisplaySrc } from "@/lib/list-card-image";
 
 function ArtlessPlate({ setCode, number }: { setCode?: string; number?: string }) {
@@ -23,6 +22,7 @@ function ArtlessPlate({ setCode, number }: { setCode?: string; number?: string }
 export function ListCardImage({
   alt,
   src,
+  slug,
   priority = false,
   setCode,
   number,
@@ -30,23 +30,15 @@ export function ListCardImage({
 }: {
   alt: string;
   src: string;
+  slug?: string;
   priority?: boolean;
   setCode?: string;
   number?: string;
   className?: string;
 }) {
-  const listSrc = listCardImageDisplaySrc(src);
-  const [sourceKey, setSourceKey] = useState(src);
-  const [overrideSrc, setOverrideSrc] = useState<string | null>(null);
+  const picture = useCardPicture([listCardImageDisplaySrc(src), src, soldCardPicture(slug)]);
 
-  if (sourceKey !== src) {
-    setSourceKey(src);
-    setOverrideSrc(null);
-  }
-
-  const imageSrc = overrideSrc ?? listSrc;
-
-  if (!imageSrc || imageSrc === "/icon.svg") {
+  if (!picture.src) {
     return <ArtlessPlate setCode={setCode} number={number} />;
   }
 
@@ -55,7 +47,8 @@ export function ListCardImage({
     // transform, so catalog tiles sat empty even after the list JSON returned.
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={imageSrc}
+      key={picture.src}
+      src={picture.src}
       alt={alt}
       width={245}
       height={342}
@@ -64,20 +57,7 @@ export function ListCardImage({
       decoding="async"
       draggable={false}
       className={className}
-      onError={() => {
-        if (
-          imageSrc === listSrc &&
-          listSrc !== src &&
-          !listSrc.startsWith("/api/card-image")
-        ) {
-          setOverrideSrc(src);
-          return;
-        }
-
-        if (imageSrc !== "/icon.svg") {
-          setOverrideSrc("/icon.svg");
-        }
-      }}
+      {...picture.imageProps}
     />
   );
 }

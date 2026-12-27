@@ -30,6 +30,9 @@ export type CatalogPrint = {
   name: string;
   /** Japanese prints: the Pokemon named on the card, or null when no known one is. */
   species?: string | null;
+  /** Japanese prints: the English name, when the printed one is known. */
+  englishName?: string | null;
+  hasPicture?: boolean;
 };
 
 export type GroupMatch = { setId: string; products: Record<string, string> };
@@ -143,43 +146,58 @@ function compare(print: CatalogPrint, product: ReadProduct, speciesOf: SpeciesRe
   return species === print.species ? "same" : "different";
 }
 
-/** What only one card in a list is about, by Pokemon. */
-function soleSpecies<T>(items: T[], speciesOf: (item: T) => string | null | undefined) {
+/** The items that are the only one in their list with that Pokemon, or that name. */
+function soleBy<T>(items: T[], keyOf: (item: T) => string | null | undefined) {
   const found = new Map<string, T[]>();
   for (const item of items) {
-    const species = speciesOf(item);
-    if (species) {
-      found.set(species, [...(found.get(species) ?? []), item]);
+    const key = keyOf(item);
+    if (key) {
+      found.set(key, [...(found.get(key) ?? []), item]);
     }
   }
-  return new Map([...found].flatMap(([species, list]) => (list.length === 1 ? [[species, list[0]]] : [])));
+  return new Map([...found].flatMap(([key, list]) => (list.length === 1 ? [[key, list[0]]] : [])));
 }
 
 /** For sets printed without numbers: the Pokemon that appear on exactly one card on both sides. */
-function matchBySpecies(cards: ReadProduct[], prints: Prints, speciesOf: SpeciesReader): GroupMatch | null {
-  const products = soleSpecies(cards, (card) => speciesOf(card.title));
-  const [best, next] = [...prints.sets]
+function matchBySpecies(
+  cards: ReadProduct[],
+  prints: Prints,
+  speciesOf: SpeciesReader,
+  knownSetId?: string | null,
+): GroupMatch | null {
+  const products = soleBy(cards, (card) => speciesOf(card.title));
+  const ranked = [...prints.sets]
     .map(([setId, list]) => {
-      const ours = soleSpecies(list, (print) => print.species);
+      const ours = soleBy(list, (print) => print.species);
       const shared = [...ours].filter(([species]) => products.has(species));
       // Measured against the larger side: a set of all 151 Pokemon holds every older one too.
       return { setId, shared, share: shared.length / Math.max(1, ours.size, products.size) };
     })
     .sort((left, right) => right.share - left.share);
+  const known = ranked.find(({ setId }) => setId === knownSetId);
+  const best = known ?? ranked[0];
   if (
     !best ||
     best.shared.length < MIN_SPECIES_AGREED ||
     best.share < MIN_SPECIES_SHARE ||
-    best.share < 1.5 * (next?.share ?? 0)
+    (!known && best.share < 1.5 * (ranked[1]?.share ?? 0))
   ) {
     return null;
   }
-  return {
-    setId: best.setId,
-    products: Object.fromEntries(
-      best.shared.map(([species, print]) => [products.get(species)!.productId, print.slug]),
-    ),
-  };
+  const matched = Object.fromEntries(
+    best.shared.map(([species, print]) => [products.get(species)!.productId, print.slug]),
+  );
+  // The set is known now, so its Trainers can be told by a name that only one card has on either side.
+  const used = new Set(Object.values(matched));
+  const titled = soleBy(cards, (card) => card.name);
+  const named = soleBy(prints.sets.get(best.setId)!, (print) => print.englishName && normalizePrintName(print.englishName));
+  for (const [name, print] of named) {
+    const product = titled.get(name);
+    if (product && !matched[product.productId] && !used.has(print.slug)) {
+      matched[product.productId] = print.slug;
+    }
+  }
+  return { setId: best.setId, products: matched };
 }
 
 /** Our set for one TCGplayer group, and which product is which of our prints. */
@@ -188,6 +206,8 @@ export function matchTcgplayerGroup(
   products: TcgplayerProduct[],
   prints: Prints,
   speciesOf: SpeciesReader,
+  /** The set it was matched with before. Some sets are held twice, under two spellings of their id. */
+  knownSetId?: string | null,
 ): GroupMatch | null {
   if (COPYING_GROUP.test(group.name)) {
     return null;
@@ -196,7 +216,7 @@ export function matchTcgplayerGroup(
   const isPromoGroup = PROMO_GROUP.test(group.name);
   const plain = cards.filter((card) => card.isPlain || (isPromoGroup && !card.isSpecial));
   if (plain.every((card) => !card.number)) {
-    return matchBySpecies(plain, prints, speciesOf);
+    return matchBySpecies(plain, prints, speciesOf, knownSetId);
   }
 
   const votes = new Map<string, { same: number; different: number }>();
@@ -210,13 +230,17 @@ export function matchTcgplayerGroup(
       }
     }
   }
-  const [best, next] = [...votes].sort(([, left], [, right]) => right.same - left.same);
+  const ranked = [...votes].sort(
+    ([leftId, left], [rightId, right]) =>
+      right.same - left.same || Number(rightId === knownSetId) - Number(leftId === knownSetId),
+  );
+  const [best, next] = ranked;
   if (
     !best ||
     best[1].same < MIN_AGREED ||
     best[1].same < MIN_SET_SHARE * prints.sets.get(best[0])!.length ||
     best[1].same < MIN_AGREED_SHARE * (best[1].same + best[1].different) ||
-    best[1].same === next?.[1].same
+    (best[1].same === next?.[1].same && best[0] !== knownSetId)
   ) {
     return null;
   }
@@ -277,8 +301,10 @@ export function tcgplayerPicture(product: TcgplayerProduct) {
 
 export type ListedCard = {
   productId: number;
-  /** As printed, before the slash: `048`. */
+  /** As printed, before the slash: `048`. Empty for a card without one. */
   number: string;
+  /** What is printed after the slash, when that is a count. */
+  printedTotal?: number | null;
   name: string;
   rarity: string;
   supertype: string;
@@ -309,6 +335,87 @@ export function cardsOfTcgplayerGroup(products: TcgplayerProduct[]): ListedCard[
     ]);
   }
   return [...byNumber.values()].flatMap((cards) => (cards.length === 1 ? cards : []));
+}
+
+/** The set id of a TCGplayer group that is a set of its own here, because no card catalog lists its cards. */
+export const ownGroupSetId = (groupId: number) => `tcg${groupId}`;
+export const isOwnGroupSet = (setId: string) => /^tcg\d+$/.test(setId);
+
+/** Decks, stamped reprints and oversized cards: worth finding, but never before the card they copy. */
+export const isCopy = (setName: string, cardName: string) =>
+  (/miscellaneous|exclusives/i.test(setName) && /[([]/.test(cardName)) ||
+  /world championship|prize pack|trick or trade|battle academy|deck exclusives|blister|jumbo|league|professor program|trainer kit|training kit|half deck|constructed/i.test(setName);
+
+/** TCGplayer writes "None" for cards printed without a rarity mark. */
+export const listedRarity = (rarity: string | undefined) => (!rarity || /^(?:none|unconfirmed)$/i.test(rarity) ? "" : rarity);
+
+/**
+ * Every card of a group, stamped and special versions included, each named as
+ * it is sold: "Machamp (Cosmos Holo)". Boxes and code cards are left out.
+ */
+export function everyCardOfTcgplayerGroup(products: TcgplayerProduct[]): ListedCard[] {
+  return products.flatMap((product) => {
+    const card = readProduct(product);
+    const facts = new Map(product.extendedData?.map(({ name, value }) => [name, value]));
+    const rarity = facts.get("Rarity") ?? "";
+    if (!card || rarity === "Code Card") {
+      return [];
+    }
+    const [number, total] = (facts.get("Number") ?? "").split("/").map((part) => part.trim());
+    const isEnergy = /energy/i.test(facts.get("CardType") ?? facts.get("Card Type") ?? "") || / Energy$/.test(card.title);
+    return {
+      productId: card.productId,
+      number,
+      printedTotal: /^\d+$/.test(total ?? "") ? Number(total) : null,
+      name: product.name
+        .replace(/\s+-\s+(?:[A-Za-z]*\d+[A-Za-z]?\s*\/\s*[A-Za-z-]*\d*|[A-Za-z]*0\d+[A-Za-z]?)(?=\s*(?:[([]|$))/, "")
+        .replace(/\s+\d+\/\d+(?=\s*(?:[([]|$))/, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+      rarity: listedRarity(rarity),
+      supertype: facts.has("HP") ? "Pokemon" : isEnergy ? "Energy" : "Trainer",
+      picture: tcgplayerPicture(product),
+    };
+  });
+}
+
+const SOLD_CARD = /-p\d{4,}$/;
+/** Our id for a card of one of our sets that only TCGplayer tells us about. */
+export const soldCardId = (setId: string, productId: number) => `${setId}-p${productId}`;
+export const isSoldCardId = (cardId: string) => SOLD_CARD.test(cardId);
+
+/**
+ * The cards of a matched Japanese group that none of our prints could be shown
+ * to be. Our oldest sets hold some under names translated word by word, without
+ * a picture, which no card can be recognised by.
+ */
+export function leftoverCards(products: TcgplayerProduct[], match: GroupMatch, prints: CatalogPrint[]): ListedCard[] {
+  const matched = new Set(Object.values(match.products));
+  const isKnown = (print: CatalogPrint) => print.hasPicture || matched.has(print.slug);
+  if (prints.every(isKnown)) {
+    return [];
+  }
+  const numbers = new Set(prints.filter(isKnown).map((print) => normalizePrintNumber(print.collectorNumber)));
+  const left = products.filter((product) => {
+    const card = readProduct(product);
+    return card && !match.products[product.productId] && !card.isSpecial && !(card.number && numbers.has(card.number));
+  });
+  return everyCardOfTcgplayerGroup(left);
+}
+
+/**
+ * Leaves out what `leftoverCards` stands in for: our own cards of such a set
+ * that have no picture. Not in sets where it stands in for only a few of them.
+ */
+export function withoutReplacedCards<T extends { cardId: string; setId: string; imageUrl: string | null }>(rows: T[]): T[] {
+  const lacksPicture = (row: T) => !row.imageUrl || row.imageUrl === "/icon.svg";
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const change = isSoldCardId(row.cardId) ? 2 : lacksPicture(row) ? -1 : 0;
+    counts.set(row.setId, (counts.get(row.setId) ?? 0) + change);
+  }
+  const replaced = new Set(rows.filter((row) => isSoldCardId(row.cardId) && counts.get(row.setId)! >= 0).map((row) => row.setId));
+  return rows.filter((row) => !lacksPicture(row) || !replaced.has(row.setId));
 }
 
 export type FinishPrices = Partial<Record<CardFinishId, number>>;

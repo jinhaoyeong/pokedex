@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import {
   useEffect,
@@ -11,6 +10,7 @@ import {
   type PointerEvent,
 } from "react";
 
+import { CardPicture } from "@/components/card/card-picture";
 import { HoloTilt } from "@/components/fx/holo-tilt";
 import { formatCardDisplayName } from "@/lib/card-display-name";
 import { stashCardForNavigation } from "@/lib/client-catalog-cache";
@@ -110,21 +110,19 @@ export function BinderHeroCards({ cards }: { cards: TcgCard[] }) {
           {/* Exact 5-card hero engine: 3D cursor tilt, holo-foil + cursor-tracked
              holographic mesh (.holo-weave). */}
           <HoloTilt className="hero-real-card-inner absolute inset-0 overflow-hidden rounded-[inherit]" max={18}>
-            <Image
+            <CardPicture
               src={card.image}
+              slug={card.slug}
               alt={formatCardDisplayName(card)}
-              fill
               sizes="360px"
               priority={index === 0}
-              unoptimized
-              className="object-contain"
             />
             <span className="holo-weave" aria-hidden="true" />
           </HoloTilt>
           <span className="hero-card-label">
             <strong>{formatCardDisplayName(card)}</strong>
             <span>
-              {card.setCode} #{card.collectorNumber}
+              {card.setCode} {card.collectorNumber ? `#${card.collectorNumber}` : null}
             </span>
           </span>
         </Link>

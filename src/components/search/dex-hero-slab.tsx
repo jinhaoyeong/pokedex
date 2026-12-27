@@ -292,6 +292,7 @@ function SlabDeck({
                 <HoloTilt className="slab-card-inner list-card-art-frame" max={6} allowTouch={false}>
                   <ListCardImage
                     src={card.image}
+                    slug={card.slug}
                     alt={formatCardDisplayName(card)}
                     priority={index < 4}
                     setCode={card.setCode}

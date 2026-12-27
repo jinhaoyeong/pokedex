@@ -91,7 +91,7 @@ export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
         ?.label;
   const primaryFacts = [
     { label: "Set", value: displayCard.setCode, href: setHref },
-    { label: "No.", value: `#${displayCard.collectorNumber}` },
+    { label: "No.", value: displayCard.collectorNumber ? `#${displayCard.collectorNumber}` : "Not numbered" },
     { label: "Rarity", value: displayCard.rarity || "Not listed" },
     { label: "HP", value: displayCard.hp && displayCard.hp !== "-" ? displayCard.hp : "N/A" },
     { label: "Type", value: typeLabel },
@@ -147,7 +147,7 @@ export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
             <h2 className="sheet-band-title">Card record</h2>
             <p className="sheet-meta">
               <span>{card.setCode}</span>
-              <span>#{card.collectorNumber}</span>
+              {card.collectorNumber ? <span>#{card.collectorNumber}</span> : null}
               <span>{card.languageLabel}</span>
             </p>
           </header>
@@ -157,6 +157,7 @@ export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
               <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start lg:block">
                 <CardDetailImage
                   src={card.image}
+                  slug={card.slug}
                   alt={displayName}
                   priority
                   sizes="(max-width: 639px) 184px, (max-width: 1024px) 120px, 320px"

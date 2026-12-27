@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { CardPicture } from "@/components/card/card-picture";
 import { ClientPrice, CurrencyLabel } from "@/components/client-price";
 import { PokeInvestCredit } from "@/components/pokeinvest-credit";
 import { formatCardDisplayName, formatSetDisplayName } from "@/lib/card-display-name";
@@ -948,13 +948,11 @@ export function PortfolioClient() {
                         </span>
                       ) : null}
                       <HoloTilt className="ledger-thumb" max={10}>
-                        <Image
+                        <CardPicture
                           src={item.image}
+                          slug={item.slug}
                           alt=""
-                          fill
                           sizes="64px"
-                          unoptimized
-                          className="object-contain"
                         />
                       </HoloTilt>
                     </div>
@@ -980,7 +978,7 @@ export function PortfolioClient() {
                       <p className="ledger-meta">
                         <span>{formatSetDisplayName(item)}</span>
                         {item.setCode ? <span className="mono">{item.setCode}</span> : null}
-                        <span className="mono">#{item.collectorNumber}</span>
+                        {item.collectorNumber ? <span className="mono">#{item.collectorNumber}</span> : null}
                         <span>{item.rarity}</span>
                         <span className="mono">×{item.quantity}</span>
                       </p>
@@ -1122,13 +1120,11 @@ export function PortfolioClient() {
                 <header className="binder-drawer-header">
                   <div className="binder-drawer-card">
                     <span className="binder-drawer-thumb">
-                      <Image
+                      <CardPicture
                         src={activeItem.image}
+                        slug={activeItem.slug}
                         alt={formatCardDisplayName(activeItem)}
-                        fill
                         sizes="48px"
-                        unoptimized
-                        className="object-contain"
                       />
                     </span>
                     <span className="min-w-0">

@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { HoloTilt } from "@/components/fx/holo-tilt";
+import { soldCardPicture, useCardPicture } from "@/hooks/use-card-picture";
 
 const subscribeToClientReady = () => () => undefined;
 const getClientReadySnapshot = () => true;
@@ -42,29 +43,25 @@ function initialCardImageSrc(src: string) {
 
 export function CardDetailImage({
   src,
+  slug,
   alt,
   className,
   sizes,
   priority = false,
 }: {
   src: string;
+  slug?: string;
   alt: string;
   className?: string;
   sizes: string;
   priority?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [trackedSrc, setTrackedSrc] = useState(src);
-  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  if (trackedSrc !== src) {
-    setTrackedSrc(src);
-    setFallbackSrc(null);
-    setFailed(false);
-  }
-
-  const imageSrc = failed ? "" : (fallbackSrc ?? initialCardImageSrc(src));
+  const { src: imageSrc, imageProps } = useCardPicture([
+    initialCardImageSrc(src),
+    toProxiedCardImageUrl(src) ?? "",
+    soldCardPicture(slug),
+  ]);
 
   // The lightbox is rendered through a portal so a transformed ancestor
   // (HoloTilt / Reveal animations) can't become its containing block — that
@@ -100,7 +97,7 @@ export function CardDetailImage({
   // No artwork resolved for this card (e.g. a guide-supplemented print whose
   // thumbnail is pending). Render a quiet placeholder panel — an empty string
   // src crashes next/image (`ReactDOM.preload(): Expected … non-empty href`).
-  if (!src?.trim() || failed || !imageSrc?.trim()) {
+  if (!imageSrc) {
     return (
       <div
         className={`relative flex items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_30%,rgba(255,255,255,0.06),transparent_65%)] ${className ?? ""}`}
@@ -132,6 +129,7 @@ export function CardDetailImage({
         />
         <HoloTilt className="absolute inset-0 overflow-hidden rounded-[inherit]" max={16}>
           <Image
+            key={imageSrc}
             src={imageSrc}
             alt={alt}
             fill
@@ -146,18 +144,7 @@ export function CardDetailImage({
             // unoptimized for the same reason; this brings the detail hero in
             // line so the browser fetches the art itself.
             unoptimized
-            onError={() => {
-              const proxied = toProxiedCardImageUrl(src);
-              if (proxied && imageSrc !== proxied) {
-                setFallbackSrc(proxied);
-                return;
-              }
-              if (imageSrc !== "/icon.svg") {
-                setFallbackSrc("/icon.svg");
-                return;
-              }
-              setFailed(true);
-            }}
+            {...imageProps}
             className="object-contain drop-shadow-2xl transition duration-200 group-hover:scale-[1.03]"
           />
           <span className="holo-weave" aria-hidden="true" />

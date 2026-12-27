@@ -28,6 +28,7 @@ export function MarketPicksGrid({ initialCards }: { initialCards: TcgCard[] }) {
           <HoloTilt className="basecamp-market-image list-card-art-frame relative aspect-[0.72/1] overflow-hidden rounded-xl lg:mx-auto lg:w-full lg:max-w-[9.5rem]">
             <ListCardImage
               src={card.image}
+              slug={card.slug}
               alt={formatCardDisplayName(card)}
               setCode={card.setCode}
               number={card.collectorNumber}
@@ -43,7 +44,7 @@ export function MarketPicksGrid({ initialCards }: { initialCards: TcgCard[] }) {
               {formatCardDisplayName(card)}
             </h3>
             <p className="mt-1.5 break-words text-sm leading-5 text-slate-400">
-              {formatSetDisplayName(card)} &middot; #{card.collectorNumber}
+              {[formatSetDisplayName(card), card.collectorNumber && `#${card.collectorNumber}`].filter(Boolean).join(" · ")}
             </p>
             <div className="mt-auto min-w-0 space-y-2 pt-3">
               <span className="result-chip inline-flex max-w-full truncate">{card.rarity}</span>

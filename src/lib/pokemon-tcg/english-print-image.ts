@@ -5,6 +5,8 @@
  * back to the TG/GG subset so Dex tiles are not artless.
  */
 
+import { catalogSetIdCandidates } from "@/lib/market/tcgdex-set-ids";
+
 const POKEMON_TCG_IMAGE_HOST = "https://images.pokemontcg.io";
 
 const TRAINER_GALLERY_PARENT_TO_SET: Record<string, string> = {
@@ -27,7 +29,10 @@ export type EnglishPrintImageCard = {
 };
 
 function compactSetKey(value: string) {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  // TCGdex writes `swsh12.5gg` and `sv03.5` for the picture host's `swsh12pt5gg` and `sv3pt5`.
+  const id = value.trim().toLowerCase();
+  const known = id.includes(".5") ? catalogSetIdCandidates(id)[0] : id;
+  return known.replace(/[^a-z0-9]/g, "");
 }
 
 function catalogSetIdFromCardId(cardId?: string | null) {

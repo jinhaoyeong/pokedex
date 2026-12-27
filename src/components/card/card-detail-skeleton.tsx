@@ -33,6 +33,7 @@ export function CardDetailSkeleton({ card }: { card?: TcgCard }) {
               <div className="cd-art relative overflow-hidden">
                 <ListCardImage
                   src={card.image}
+                  slug={card.slug}
                   alt={formatCardDisplayName(card)}
                   priority
                   setCode={card.setCode}
@@ -47,7 +48,7 @@ export function CardDetailSkeleton({ card }: { card?: TcgCard }) {
             {card ? (
               <>
                 <p className="cd-set-line">
-                  {formatSetDisplayName(card)} #{card.collectorNumber}
+                  {formatSetDisplayName(card)} {card.collectorNumber ? `#${card.collectorNumber}` : null}
                 </p>
                 <h1 className="cd-title">{formatCardDisplayName(card)}</h1>
                 <p className="cd-subtitle">Getting live prices…</p>

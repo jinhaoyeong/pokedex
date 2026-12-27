@@ -4795,6 +4795,7 @@ export function ScanButton({ startOpen = false }: { startOpen?: boolean }) {
                               <div className="relative aspect-[0.716/1] w-[3.75rem] shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/40">
                                 <ListCardImage
                                   src={card.image}
+                                  slug={card.slug}
                                   alt={title}
                                   priority={index < 6}
                                   setCode={card.setCode}
