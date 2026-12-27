@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/** Leaves room to finish the set being read before the function is stopped. The next run carries on. */
+/** Leaves room to finish the set being read before the function is stopped. A second run two hours later carries on. */
 const WORK_MS = 240_000;
 const CATALOG_MS = 60_000;
 

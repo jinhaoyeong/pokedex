@@ -109,7 +109,7 @@ export function CardDetailView({ card: pageCard }: { card: TcgCard }) {
   ];
   const mobileSummary = [
     displayCard.setCode,
-    `#${displayCard.collectorNumber}`,
+    displayCard.collectorNumber && `#${displayCard.collectorNumber}`,
     displayCard.rarity,
     displayCard.hp && displayCard.hp !== "-" ? `${displayCard.hp} HP` : null,
     typeLabel,

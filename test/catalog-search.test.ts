@@ -46,6 +46,7 @@ const index = buildCatalogIndex([
   print("Umbreon VMAX", "094", ["S6a", "Eevee Heroes", 69], { language: "ja", printed: "ブラッキーVMAX", value: 700 }),
   print("Pikachu", "025", ["SV2a", "Pokemon Card 151", 165], { language: "ja", printed: "ピカチュウ" }),
   print("Pokemon Illustrator", "", PROMOS, { language: "ja" }),
+  print("Pikachu (Japanese)", "PW 5", ["tcg2205", "Pikachu World Collection Promos"], { value: 125, isCopy: true }),
 ]);
 const found = (query: string, options = {}) => searchCatalogIndex(index, query, options).map((card) => card.slug);
 
@@ -95,6 +96,8 @@ test("extra words do not leave the page empty", () => {
 
 test("a language can be asked for by word or by filter", () => {
   assert.deepEqual(found("pikachu jp"), ["SV2a-025"]);
+  assert.deepEqual(found("Pikachu (Japanese) PW 5"), ["tcg2205-PW 5"], "unless the word is part of the card's name");
+  assert.deepEqual(found("pikachu japanese"), ["SV2a-025", "tcg2205-PW 5"]);
   assert.deepEqual(found("umbreon vmax", { language: "ja" }), ["S6a-094"]);
   assert.deepEqual(found("ピカチュウ", { isJapaneseQuery: true }), ["SV2a-025"]);
 });

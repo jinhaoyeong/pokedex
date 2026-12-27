@@ -366,6 +366,7 @@ export function searchCatalogIndex<T extends SearchPrint>(
     plainWords(asked).join(" "),
   );
   let words = [...new Set(query.split(" ").filter(Boolean))];
+  const written = words;
   let wanted = language;
   if (words.length > 1 && words.some((word) => JAPANESE_ONLY.has(word) || ENGLISH_ONLY.has(word))) {
     wanted = wanted !== "all" ? wanted : words.some((word) => JAPANESE_ONLY.has(word)) ? "ja" : "en";
@@ -375,10 +376,11 @@ export function searchCatalogIndex<T extends SearchPrint>(
     return [];
   }
 
-  const scope: CatalogIndex<T> =
-    wanted === "all"
+  const within = (asked: string): CatalogIndex<T> =>
+    asked === "all"
       ? index
-      : { ...index, entries: index.entries.filter((entry) => entry.print.language === wanted) };
+      : { ...index, entries: index.entries.filter((entry) => entry.print.language === asked) };
+  const scope = within(wanted);
   const corrected = () => words.map((word) => correctWord(index, word));
   const meaningful = (from: string[]) => {
     const kept = from.filter((word) => !FILLER.has(word));
@@ -392,12 +394,18 @@ export function searchCatalogIndex<T extends SearchPrint>(
     () => findAll(scope, meaningful(corrected()), true),
     () => findMost(scope, meaningful(corrected())),
   ];
+  let tries = 0;
   let found: Match<T>[] = [];
-  for (const attempt of attempts) {
-    found = attempt();
-    if (found.length) {
-      break;
-    }
+  while (!found.length && tries < attempts.length) {
+    found = attempts[tries]();
+    tries += 1;
+  }
+  // "Japanese" can also be part of what a card is called, as in "Ancient Mew (Japanese Exclusive Print)".
+  const named = written.length > words.length ? findAll(within(language), written) : [];
+  const isAnswered = tries === 1;
+  const last = new Set(isAnswered ? named.map((match) => match.entry.print) : []);
+  if (named.length) {
+    found = isAnswered ? [...found.filter((match) => !last.has(match.entry.print)), ...named] : named;
   }
   // "pokemon card pikachu" is not only about the set Pokemon Card 151.
   if (words.some((word) => FILLER.has(word)) && !found.some((match) => match.isFillerNamed)) {
@@ -416,6 +424,7 @@ export function searchCatalogIndex<T extends SearchPrint>(
     .map((match) => ({ print: match.entry.print, rank: rank(match) }))
     .sort(
       (left, right) =>
+        Number(last.has(left.print)) - Number(last.has(right.print)) ||
         right.rank - left.rank ||
         Number(right.print.language === home) - Number(left.print.language === home) ||
         right.print.value - left.print.value ||

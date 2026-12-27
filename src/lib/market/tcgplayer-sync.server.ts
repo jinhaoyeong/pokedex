@@ -54,8 +54,8 @@ const CATEGORIES = [
 const DAY_MS = 86_400_000;
 /** Which product is which card only changes while a set is new. */
 const PRODUCTS_MAX_AGE_MS = 30 * DAY_MS;
-/** Japanese cards matched before this day are matched once more, because their Trainers can now be told apart. */
-const MATCHING_CHANGED_AT = Date.parse("2026-12-28");
+/** Japanese cards matched before this are matched once more, because their Trainers can now be told apart. */
+const MATCHING_CHANGED_AT = Date.parse("2026-12-27T07:30:00Z");
 const NEW_SET_MS = 120 * DAY_MS;
 const NEW_SET_PRODUCTS_MAX_AGE_MS = 3 * DAY_MS;
 const WRITE_BATCH = 500;
@@ -479,98 +479,105 @@ export async function syncTcgplayerPrices({
     return species.get(title) ?? null;
   };
 
+  const isCurrent = (group: StoredGroup | undefined) =>
+    Boolean(group?.pricesAsOf && group.pricesAsOf.getTime() >= Date.parse(asOf));
+  const waitingSince = (group: Group) => stored.get(group.groupId)?.pricesAsOf?.getTime() ?? 0;
+  const due = [];
   for (const { id: categoryId, language } of CATEGORIES) {
-    const isCurrent = (group: StoredGroup | undefined) =>
-      Boolean(group?.pricesAsOf && group.pricesAsOf.getTime() >= Date.parse(asOf));
-    const turn = ({ group, needsProducts }: { group: Group; needsProducts: boolean }) =>
-      !needsProducts ? 0 : stored.get(group.groupId)?.setId ? 2 : 1;
     const allGroups = await readResults<Group>(`tcgplayer/${categoryId}/groups`);
-    const groups = allGroups
-      .map((group) => ({ group, needsProducts: productsAreDue(group, stored.get(group.groupId), language, nowMs) }))
-      .filter(
-        ({ group, needsProducts }) =>
-          needsProducts ||
-          (stored.get(group.groupId)?.setId && !isCurrent(stored.get(group.groupId))),
-      )
-      // Prices of known sets first, then groups whose cards we do not have. Matching again can wait for the next run.
-      .sort((left, right) => turn(left) - turn(right));
-    let prints: Awaited<ReturnType<typeof loadPrints>> | undefined;
-    let thinSets = new Map<string, ThinSet>();
-
-    for (const { group, needsProducts } of groups) {
-      if (Date.now() - startedAt > forMs) {
-        result.remaining += 1;
-        continue;
+    for (const group of allGroups) {
+      const needsProducts = productsAreDue(group, stored.get(group.groupId), language, nowMs);
+      if (needsProducts || (stored.get(group.groupId)?.setId && !isCurrent(stored.get(group.groupId)))) {
+        due.push({ group, needsProducts, categoryId, language, allGroups });
       }
-      try {
-        const known = stored.get(group.groupId);
-        let match = known?.setId ? { setId: known.setId, products: known.products } : null;
-        let productsAt = known?.productsAt ?? null;
-        if (needsProducts) {
-          if (prints === undefined) {
-            prints = await loadPrints(language);
-            if (prints && language === "ja") {
-              thinSets = await loadThinSets(prints);
-            }
-          }
-          if (prints) {
-            const products = await readResults<TcgplayerProduct>(
-              `tcgplayer/${categoryId}/${group.groupId}/products`,
-            );
-            const thinSet =
-              thinSets.get(plainSetName(groupSetCode(group.name) ?? "")) ??
-              thinSets.get(plainSetName(group.name));
-            match =
-              (thinSet && (await addSetFromGroup(thinSet, products))) ??
-              matchTcgplayerGroup(group, products, prints, speciesOf, known?.setId);
-            const newSet = !match && language === "ja" ? newSetOf(group, allGroups, prints) : null;
-            if (newSet) {
-              match = await addSetFromGroup(newSet, products);
-            }
-            if (!match && known?.setId && !isOwnGroupSet(known.setId)) {
-              // Which card is which was settled once, for example when the set was taken from this group.
-              match = { setId: known.setId, products: known.products };
-            }
-            if (!match && !isAwaited(group, language, prints)) {
-              match = await addOwnSet(group, language, products);
-            }
-            if (thinSet && match) {
-              thinSets = new Map([...thinSets].filter(([, set]) => set.setId !== thinSet.setId));
-            }
-            if (match && language === "ja") {
-              await fillFacts(match, products);
-              match = await addLeftovers(match, products, prints.sets.get(match.setId) ?? []);
-            }
-            productsAt = new Date(nowMs);
+    }
+  }
+  // Whatever has waited longest goes first, groups without cards before all. In a fixed order
+  // the ones at the end would be missed every day that the time runs out.
+  due.sort(
+    (left, right) =>
+      waitingSince(left.group) - waitingSince(right.group) ||
+      Number(left.needsProducts) - Number(right.needsProducts),
+  );
+  const ours = new Map<Language, Awaited<ReturnType<typeof loadPrints>>>();
+  let thinSets = new Map<string, ThinSet>();
+
+  for (const { group, needsProducts, categoryId, language, allGroups } of due) {
+    if (Date.now() - startedAt > forMs) {
+      result.remaining += 1;
+      continue;
+    }
+    try {
+      const known = stored.get(group.groupId);
+      let match = known?.setId ? { setId: known.setId, products: known.products } : null;
+      let productsAt = known?.productsAt ?? null;
+      if (needsProducts) {
+        if (!ours.has(language)) {
+          const loaded = await loadPrints(language);
+          ours.set(language, loaded);
+          if (loaded && language === "ja") {
+            thinSets = await loadThinSets(loaded);
           }
         }
-        if (match) {
-          const rows = await readResults<TcgplayerPrice>(
-            `tcgplayer/${categoryId}/${group.groupId}/prices`,
+        const prints = ours.get(language);
+        if (prints) {
+          const products = await readResults<TcgplayerProduct>(
+            `tcgplayer/${categoryId}/${group.groupId}/products`,
           );
-          result.prices += await savePrices(group.groupId, match.products, rows, asOf);
-          result.matchedGroups += 1;
+          const thinSet =
+            language === "ja"
+              ? (thinSets.get(plainSetName(groupSetCode(group.name) ?? "")) ?? thinSets.get(plainSetName(group.name)))
+              : undefined;
+          match =
+            (thinSet && (await addSetFromGroup(thinSet, products))) ??
+            matchTcgplayerGroup(group, products, prints, speciesOf, known?.setId);
+          const newSet = !match && language === "ja" ? newSetOf(group, allGroups, prints) : null;
+          if (newSet) {
+            match = await addSetFromGroup(newSet, products);
+          }
+          if (!match && known?.setId && !isOwnGroupSet(known.setId)) {
+            // Which card is which was settled once, for example when the set was taken from this group.
+            match = { setId: known.setId, products: known.products };
+          }
+          if (!match && !isAwaited(group, language, prints)) {
+            match = await addOwnSet(group, language, products);
+          }
+          if (thinSet && match) {
+            thinSets = new Map([...thinSets].filter(([, set]) => set.setId !== thinSet.setId));
+          }
+          if (match && language === "ja") {
+            await fillFacts(match, products);
+            match = await addLeftovers(match, products, prints.sets.get(match.setId) ?? []);
+          }
+          productsAt = new Date(nowMs);
         }
-        const values = {
-          categoryId,
-          name: group.name,
-          setId: match?.setId ?? null,
-          products: match?.products ?? {},
-          productsAt,
-          pricesAsOf: match ? new Date(asOf) : null,
-        };
-        await db
-          .insert(tcgplayerGroups)
-          .values({ groupId: group.groupId, ...values })
-          .onConflictDoUpdate({ target: tcgplayerGroups.groupId, set: values });
-        result.groups += 1;
-      } catch (error) {
-        // One bad file must not cost the other sets. It stays due and is read tomorrow.
-        console.error(`TCGplayer prices failed for "${group.name}"`, error);
-        result.failed += 1;
-        if (/HTTP (401|403|429)/.test(String(error)) || result.failed >= 5) {
-          throw error;
-        }
+      }
+      if (match) {
+        const rows = await readResults<TcgplayerPrice>(
+          `tcgplayer/${categoryId}/${group.groupId}/prices`,
+        );
+        result.prices += await savePrices(group.groupId, match.products, rows, asOf);
+        result.matchedGroups += 1;
+      }
+      const values = {
+        categoryId,
+        name: group.name,
+        setId: match?.setId ?? null,
+        products: match?.products ?? {},
+        productsAt,
+        pricesAsOf: match ? new Date(asOf) : null,
+      };
+      await db
+        .insert(tcgplayerGroups)
+        .values({ groupId: group.groupId, ...values })
+        .onConflictDoUpdate({ target: tcgplayerGroups.groupId, set: values });
+      result.groups += 1;
+    } catch (error) {
+      // One bad file must not cost the other sets. It stays due and is read tomorrow.
+      console.error(`TCGplayer prices failed for "${group.name}"`, error);
+      result.failed += 1;
+      if (/HTTP (401|403|429)/.test(String(error)) || result.failed >= 5) {
+        throw error;
       }
     }
   }
