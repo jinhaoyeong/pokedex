@@ -6,7 +6,7 @@ import { cardSlugFromParam } from "@/lib/card-slug-param";
 import { lookupBundledCardBySlug } from "@/lib/bundled-cards";
 import { getCardBySlug } from "@/lib/cards";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
-import { withStoredMarket } from "@/lib/market/stored-card-market.server";
+import { startStoredRead, withStoredMarket } from "@/lib/market/stored-card-market.server";
 import { isPokemonTcgPocketPrint } from "@/lib/pokemon-tcg/tcg-pocket";
 import { readCachedResponse, writeCachedResponse } from "@/lib/server-response-cache";
 import type { TcgCard } from "@/types/pokemon";
@@ -23,11 +23,14 @@ export const revalidate = 0;
 const EDGE_CACHE_CONTROL =
   "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400";
 const MEMORY_TTL_MS = 5 * 60_000;
+/** A first live lookup answers within this, whatever it found, so the page shows prices in 5 seconds. */
+const LIVE_ANSWER_MS = 3_200;
 
 export async function GET(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
+  const until = Date.now() + LIVE_ANSWER_MS;
   const slug = cardSlugFromParam((await context.params).slug);
   // v3 prevents a previously cached, incomplete Japanese browse/index card
   // from masking the strict official-detail identity handoff below.
@@ -35,10 +38,18 @@ export async function GET(
   const memoized = readCachedResponse<Record<string, unknown>>(memoKey);
   // An open card page with nothing stored waits here for its first live lookup.
   const isLive = new URL(request.url).searchParams.get("live") === "1";
+  const read = isLive ? startStoredRead(slug) : undefined;
+  let details: Promise<TcgCard | null> | undefined;
   const withMarket = async (found: TcgCard) => {
-    const market = await withStoredMarket(sanitizePartialPreviewMarketCard(found));
+    const market = await withStoredMarket(sanitizePartialPreviewMarketCard(found), read);
     market.lookUpLater?.();
-    return isLive && market.lookUp ? market.lookUp() : market;
+    if (isLive && market.lookUp) {
+      return market.lookUp({ until, details });
+    }
+    const detailed = await details;
+    return detailed
+      ? withStoredMarket(sanitizePartialPreviewMarketCard(detailed), read)
+      : market;
   };
 
   if (memoized) {
@@ -60,7 +71,19 @@ export async function GET(
   try {
     // Identity only. Magery sold-comp scrapes used to block this route for
     // 10–20s; /api/price and /api/grading-market refine market data after paint.
-    lookup = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 2_000 });
+    const full = getCardCatalogCached(slug, false, { hydrateTimeoutMs: 2_000 });
+    if (isLive) {
+      // The print we already know is enough to ask for prices. Its missing facts can
+      // take the full 2 seconds, and for new sets never come, so nothing waits for them.
+      details = full.then(
+        (found) => found.card,
+        () => null,
+      );
+      const known = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 0 });
+      lookup = known.card ? known : await full;
+    } else {
+      lookup = await full;
+    }
   } catch (error) {
     console.error(`Card API lookup failed for "${slug}"`, error);
     const localCard = lookupBundledCardBySlug(slug) ?? getCardBySlug(slug);
@@ -99,7 +122,7 @@ export async function GET(
       card: stored.card,
       source: source ?? (getCardBySlug(slug) ? "local" : "live"),
     };
-    const factsReady = !needsCatalogFactHydration(card);
+    const factsReady = !needsCatalogFactHydration(stored.card);
     if (factsReady) {
       writeCachedResponse(memoKey, payload, MEMORY_TTL_MS);
     }

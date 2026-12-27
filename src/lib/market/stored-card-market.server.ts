@@ -9,8 +9,10 @@ import { loadCatalogPrices } from "@/lib/market/catalog-prices.server";
 import {
   isCardLookupDue,
   joinCardLookup,
+  LOOKUP_WAIT_MS,
   lookUpCard,
   refreshIfStale,
+  withinWait,
 } from "@/lib/market/live-market-lookup.server";
 import { applyMarketSnapshotToCard } from "@/lib/market/market-snapshot-overlay.server";
 import { CARD_READ_TIMEOUT_MS, loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
@@ -56,6 +58,13 @@ export function startStoredRead(slug: string): StartedRead {
   };
 }
 
+type LookUpOptions = {
+  /** When the page stops waiting, as a time. What was found by then is still stored. */
+  until?: number;
+  /** The same print with its missing facts, asked for at the same time as its prices. */
+  details?: Promise<TcgCard | null>;
+};
+
 type StoredMarket = {
   card: TcgCard;
   /**
@@ -65,7 +74,7 @@ type StoredMarket = {
    */
   complete: boolean;
   /** Looks up what is not stored yet. The page shows prices once this settles. */
-  lookUp?: () => Promise<StoredMarket>;
+  lookUp?: (options?: LookUpOptions) => Promise<StoredMarket>;
   /** Only another marketplace's raw price is missing, which can wait for the next visit. */
   lookUpLater?: () => void;
 };
@@ -85,7 +94,7 @@ export async function withStoredMarket(
   const read = started?.slug === card.slug ? started : startStoredRead(card.slug);
   const [snapshots, dailyPrices] = await Promise.all([read.snapshots, read.daily]);
   const daily = dailyPrices?.get(card.slug);
-  const bare = withoutSavedMarket(card);
+  let bare = withoutSavedMarket(card);
   if (!snapshots) {
     return { card: bare, complete: false };
   }
@@ -102,10 +111,17 @@ export async function withStoredMarket(
     return {
       card: await applyMarketSnapshotToCard(bare, snapshots, daily),
       complete: false,
-      lookUp: async () => {
+      lookUp: async ({ until = Infinity, details } = {}) => {
         // With a key the grades nearly always come, so they are worth the full wait.
-        const isShort = hasPrice && !hasPokeInvestKey();
-        const found = await lookUpCard(card, stored, isShort ? SHORT_WAIT_MS : undefined);
+        const longest = hasPrice && !hasPokeInvestKey() ? SHORT_WAIT_MS : LOOKUP_WAIT_MS;
+        const waitMs = Math.max(0, Math.min(longest, until - Date.now()));
+        const [found, detailed] = await Promise.all([
+          lookUpCard(card, stored, waitMs),
+          details ? withinWait(details, waitMs) : null,
+        ]);
+        if (detailed?.slug === card.slug) {
+          bare = withoutSavedMarket(withEnglishName(detailed));
+        }
         if (found) {
           return finished(new Map([[card.slug, found]]));
         }

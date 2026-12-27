@@ -385,7 +385,8 @@ export async function hydrateThinCatalogCard(
   const neededFacts = needsCatalogFactHydration(card);
   let next = card;
 
-  if (neededFacts) {
+  // No time at all means the caller wants the print as we already know it.
+  if (neededFacts && timeoutMs > 0) {
     const patch = await Promise.race([
       fetchLiveCatalogFacts(card),
       new Promise<null>((resolve) => {

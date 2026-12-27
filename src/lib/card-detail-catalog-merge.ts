@@ -106,6 +106,13 @@ export function mergeCatalogCard(current: TcgCard, incoming: TcgCard): TcgCard {
   return facts === market ? facts : withMarketFrom(facts, market);
 }
 
+/** A first live lookup has the newest prices, and the page may already know more about the print. */
+export function withLookedUpMarket(current: TcgCard, lookedUp: TcgCard): TcgCard {
+  return catalogFactCompleteness(current) > catalogFactCompleteness(lookedUp)
+    ? withMarketFrom(current, lookedUp)
+    : lookedUp;
+}
+
 /** An older browser copy can stand in for the print, but its slab prices may be out of date. */
 export function withoutSlabMarket(card: TcgCard): TcgCard {
   return {

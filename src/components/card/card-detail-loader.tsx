@@ -10,12 +10,22 @@ import {
   getStashedCardForNavigation,
   warmClientCardCache,
 } from "@/lib/client-catalog-cache";
-import { mergeCatalogCard, withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
+import { mergeCatalogCard, withLookedUpMarket, withoutSlabMarket } from "@/lib/card-detail-catalog-merge";
 import { sanitizePartialPreviewMarketCard } from "@/lib/grading-market-lookup";
 import type { TcgCard } from "@/types/pokemon";
 
 /** A little over the server's own limit for a live lookup. */
-const LOOKUP_TIMEOUT_MS = 6_000;
+const LOOKUP_TIMEOUT_MS = 3_800;
+/** However slowly the page itself arrived, its prices are not kept back longer than this. */
+const OPENING_LIMIT_MS = 4_700;
+const SHORTEST_LOOKUP_MS = 1_500;
+
+function lookupTimeLeft() {
+  const [loaded] = performance.getEntriesByType("navigation");
+  // The browser's clock started with this page only if it was opened directly.
+  const spentMs = loaded?.name === window.location.href ? performance.now() : 0;
+  return Math.max(SHORTEST_LOOKUP_MS, Math.min(LOOKUP_TIMEOUT_MS, OPENING_LIMIT_MS - spentMs));
+}
 
 type LoadState =
   | { status: "loading" }
@@ -109,7 +119,7 @@ export function CardDetailLoader({
       cache: needsLookup ? "no-store" : "default",
       signal: AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(needsLookup ? LOOKUP_TIMEOUT_MS : 10_000),
+        AbortSignal.timeout(needsLookup ? lookupTimeLeft() : 10_000),
       ]),
     })
       .then(async (response) => {
@@ -138,7 +148,13 @@ export function CardDetailLoader({
 
         setState((current) => {
           if (current.status === "looking_up") {
-            return { status: "ready", card: next.status === "ready" ? next.card : current.card };
+            return {
+              status: "ready",
+              card:
+                next.status === "ready"
+                  ? withLookedUpMarket(current.card, next.card)
+                  : current.card,
+            };
           }
 
           if (next.status === "not_found") {

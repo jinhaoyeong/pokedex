@@ -1,5 +1,6 @@
 "use client";
 
+import { ClientPrice } from "@/components/client-price";
 import { finishShortLabel, shouldShowFinishSwitcher } from "@/lib/card-finish";
 import type { CardFinishId, TcgCard } from "@/types/pokemon";
 
@@ -61,24 +62,25 @@ export function CardFinishSwitcher({
             >
               {finishShortLabel(finish.id)}
               {finish.ungradedUsd > 0 ? (
-                <span className="ml-1 text-[10px] font-semibold opacity-80">
-                  ${finish.ungradedUsd.toFixed(finish.ungradedUsd >= 100 ? 0 : 2)}
-                </span>
+                <ClientPrice
+                  amountUsd={finish.ungradedUsd}
+                  className="ml-1 text-[10px] font-semibold opacity-80"
+                />
               ) : null}
             </button>
           );
         })}
       </div>
       <p className="mt-1.5 text-xs leading-5 text-slate-400">
+        {popTotal ? `Pop ${popTotal.toLocaleString()}` : null}
+        {popTotal && lastSold ? " · " : null}
+        {lastSold ? (
+          <>
+            Last sold <ClientPrice amountUsd={lastSold.price} /> ({lastSold.date})
+          </>
+        ) : null}
         {popTotal || lastSold
-          ? [
-              popTotal ? `Pop ${popTotal.toLocaleString()}` : null,
-              lastSold
-                ? `Last sold $${lastSold.price.toFixed(lastSold.price >= 100 ? 0 : 2)} (${lastSold.date})`
-                : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")
+          ? null
           : "Price, population, and last sold stay on the selected finish instead of mixing holo and reverse markets."}
       </p>
     </div>

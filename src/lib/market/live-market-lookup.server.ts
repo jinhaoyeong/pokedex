@@ -71,7 +71,7 @@ import type { CardLanguageCode, TcgCard } from "@/types/pokemon";
 const PRICE_REFRESH_MS = 20 * 3_600_000;
 const DETAIL_RETRY_MS = 20 * 3_600_000;
 /** How long a page may be held for a first lookup. It carries on in the background after that. */
-const WAIT_MS = 3_500;
+export const LOOKUP_WAIT_MS = 3_500;
 const POKEINVEST_TIMEOUT_MS = 3_000;
 const CATALOG_TIMEOUT_MS = 3_000;
 export const SAVE_TIMEOUT_MS = 8_000;
@@ -98,7 +98,7 @@ function keepAlive(work: Promise<unknown>) {
   }
 }
 
-function withinWait<T>(work: Promise<T>, waitMs: number): Promise<T | null> {
+export function withinWait<T>(work: Promise<T>, waitMs: number): Promise<T | null> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), waitMs);
     work.then(
@@ -445,7 +445,7 @@ export function refreshIfStale(stored: StoredSnapshot | undefined) {
 export async function lookUpCard(
   card: TcgCard,
   stored: StoredSnapshot | undefined,
-  waitMs = WAIT_MS,
+  waitMs = LOOKUP_WAIT_MS,
 ): Promise<StoredSnapshot | null> {
   const target = targetFromCard(stored?.card ?? card);
   if (!target) {
@@ -467,7 +467,7 @@ export async function lookUpCard(
 }
 
 /** Lets a follow-up request wait for a lookup its page started but could not wait for. */
-export async function joinCardLookup(slug: string | null | undefined, waitMs = WAIT_MS) {
+export async function joinCardLookup(slug: string | null | undefined, waitMs = LOOKUP_WAIT_MS) {
   const work = slug ? inFlight.get(slug) : undefined;
   if (work) {
     await withinWait(work, waitMs);
@@ -533,7 +533,7 @@ function sharedSlabSearch(targets: CrawlTarget[]): CrawlSources["fetchPsa"] {
 /** Current raw prices for a page of search results, looking up the missing and day-old ones. */
 export async function lookUpTilePrices(
   slugs: string[],
-  waitMs = WAIT_MS,
+  waitMs = LOOKUP_WAIT_MS,
 ): Promise<Record<string, SnapshotMarket>> {
   const nowMs = Date.now();
   const [stored, hasNames] = await Promise.all([

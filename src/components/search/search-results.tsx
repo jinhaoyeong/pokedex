@@ -167,9 +167,9 @@ function SearchResultTile({
                 title={`${finish.label} market for this print`}
               >
                 {finishShortLabel(finish.id)}
-                {finish.ungradedUsd > 0 && !pricePending
-                  ? ` $${finish.ungradedUsd.toFixed(finish.ungradedUsd >= 100 ? 0 : 2)}`
-                  : ""}
+                {finish.ungradedUsd > 0 && !pricePending ? (
+                  <ClientPrice amountUsd={finish.ungradedUsd} className="ml-1" />
+                ) : null}
               </Link>
             ))
           ) : selectedFinish &&

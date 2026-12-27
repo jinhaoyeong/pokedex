@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after, beforeEach, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { lookUpTilePrices } from "../src/lib/market/live-market-lookup.server";
 import { openMarketSnapshotDb, readSnapshots } from "../src/lib/market/market-snapshot-store.server";
@@ -49,7 +50,7 @@ function pageCard(number: string, name: string): TcgCard {
 type Print = { number: string; name: string };
 
 /** Both sources, answering for the given prints. `slabs` false: PokeInvest's day is used up. */
-function mockSources(t: TestContext, prints: Print[], slabs = true) {
+function mockSources(t: TestContext, prints: Print[], slabs = true, slabDelayMs = 0) {
   const asked: string[] = [];
   const id = (number: string) => `pi_${number}`;
   t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
@@ -86,6 +87,9 @@ function mockSources(t: TestContext, prints: Print[], slabs = true) {
     }
     if (url.hostname !== "www.pokeinvest.io") {
       return new Response(null, { status: 404 });
+    }
+    if (slabDelayMs) {
+      await sleep(slabDelayMs);
     }
     if (!slabs) {
       return Response.json({ error: "limit" }, { status: 429, headers: { "retry-after": "3600" } });
@@ -175,6 +179,39 @@ test("opening a card nobody looked up shows every grade at once, and only the fi
   assert.equal(second.card.marketPriceUsd, 120);
   assert.equal(slabRows(second.card).length, slabRows(shown.card).length);
   assert.equal(asked.length, requests);
+});
+
+test("a slow first lookup stops holding the page at its limit, guesses nothing, and is stored for the next visit", async (t) => {
+  mockSources(t, [{ number: "242", name: "Hydreigon ex" }], true, 500);
+  const card = pageCard("242", "Hydreigon ex");
+
+  const startedAt = Date.now();
+  const shown = await (await withStoredMarket(card)).lookUp!({
+    until: startedAt + 250,
+    details: new Promise(() => undefined),
+  });
+  assert.ok(Date.now() - startedAt < 450, "neither the prices nor the missing facts may hold the page longer");
+  assert.equal(shown.complete, false);
+  assert.deepEqual(slabRows(shown.card), []);
+
+  let next = await withStoredMarket(card);
+  for (let tries = 0; next.lookUp && tries < 40; tries += 1) {
+    await sleep(100);
+    next = await withStoredMarket(card);
+  }
+  assert.equal(next.lookUp, undefined);
+  assert.ok(slabRows(next.card).some((price) => price.grade === "PSA 10" && price.value === 500));
+});
+
+test("facts about the print that arrive during its first lookup are shown with the prices", async (t) => {
+  mockSources(t, [{ number: "238", name: "Pikachu ex" }]);
+  const card = pageCard("238", "Pikachu ex");
+  const shown = await (await withStoredMarket(card)).lookUp!({
+    details: Promise.resolve({ ...card, stage: "Basic", dexIds: [25], marketPriceUsd: 9 }),
+  });
+  assert.equal(shown.card.stage, "Basic");
+  assert.equal(shown.card.marketPriceUsd, 120, "the prices come from the lookup, not from the facts");
+  assert.ok(slabRows(shown.card).some((price) => price.grade === "PSA 10" && price.value === 500));
 });
 
 test("a page of results looks up only what is not stored, with one slab search", async (t) => {

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   marketCompleteness,
   mergeCatalogCard,
+  withLookedUpMarket,
   withoutSlabMarket,
 } from "../src/lib/card-detail-catalog-merge";
 import { showCardFinish } from "../src/lib/card-finish";
@@ -122,6 +123,17 @@ test("a later card answer adds facts without touching the prices on screen", () 
   assert.equal(merged.psaPopulation.totalCertified, 900);
 
   assert.equal(mergeCatalogCard(current, storedCard()), current);
+});
+
+test("a first live lookup always supplies the prices, and never takes facts away", () => {
+  const onPage = rawOnly({ stage: "Stage 1", dexIds: [197], marketPriceUsd: 870 });
+  const merged = withLookedUpMarket(onPage, storedCard({ stage: undefined, dexIds: undefined }));
+  assert.equal(merged.stage, "Stage 1");
+  assert.equal(merged.marketPriceUsd, 1000);
+  assert.deepEqual(grades(merged), grades(storedCard()));
+
+  const complete = storedCard({ stage: "Stage 1", dexIds: [197] });
+  assert.equal(withLookedUpMarket(rawOnly({ stage: undefined, dexIds: undefined }), complete), complete);
 });
 
 test("a page that missed the stored prices takes them from the later answer", () => {

@@ -41,9 +41,17 @@ async function CardDetailServer({ slug }: { slug: string }) {
   const stored = startStoredRead(slug);
 
   try {
-    const lookup = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 1_500 });
-    if (lookup.card) {
-      const market = await withStoredMarket(sanitizePartialPreviewMarketCard(lookup.card), stored);
+    const readMarket = (card: TcgCard) =>
+      withStoredMarket(sanitizePartialPreviewMarketCard(card), stored);
+    const withFacts = getCardCatalogCached(slug, false, { hydrateTimeoutMs: 1_500 });
+    withFacts.catch(() => undefined);
+    // Facts can take 1.5 seconds and for new sets never come. A card whose prices
+    // still have to be looked up goes out at once, and its facts follow with them.
+    const known = await getCardCatalogCached(slug, false, { hydrateTimeoutMs: 0 });
+    const knownMarket = known.card ? await readMarket(known.card) : null;
+    const lookup = knownMarket?.lookUp ? known : await withFacts;
+    const market = lookup === known ? knownMarket : lookup.card && (await readMarket(lookup.card));
+    if (market) {
       initialCard = market.card;
       needsLookup = Boolean(market.lookUp);
     }
