@@ -136,10 +136,11 @@ function describeSet(row: NamedRow, sets: Map<string, SetRow>) {
     set,
     setName: [set?.englishName ?? set?.name ?? "", named ?? ""].join(" "),
     setIds: [row.setCode, ...setIds],
+    isOwnSet: isOwnGroupSet(row.setId),
   };
 }
 
-function toPrint(named: NamedRow, { set, setName, setIds }: ReturnType<typeof describeSet>): CatalogPrint {
+function toPrint(named: NamedRow, { set, setName, setIds, isOwnSet }: ReturnType<typeof describeSet>): CatalogPrint {
   const { shownName, value, ...row } = named;
   const language = row.languageCode;
   return {
@@ -158,7 +159,7 @@ function toPrint(named: NamedRow, { set, setName, setIds }: ReturnType<typeof de
     year: row.releaseYear,
     value: Number(value) || 0,
     releasedAt: set?.releaseDate || (row.releaseYear ? `${row.releaseYear}` : ""),
-    isCopy: isOwnGroupSet(row.setId) && isCopy(row.setCode, row.name),
+    isCopy: isOwnSet && isCopy(row.setCode, row.name),
   };
 }
 
@@ -298,10 +299,13 @@ export function rebuildCatalogIndex(): Promise<boolean> {
 }
 
 function load() {
+  const startedAt = Date.now();
   shared.loading ??= readCopy(shared.current?.copiedAt ?? 0)
     .then(async (copy) => {
       if (copy) {
+        const readAt = Date.now();
         shared.current = { index: indexOf(copy.source), copiedAt: copy.copiedAt };
+        console.info("Card search ready", { readMs: readAt - startedAt, indexMs: Date.now() - readAt });
       }
       if (shared.current) {
         shared.checkedAt = Date.now();

@@ -21,10 +21,14 @@ function toColumns(rows: object[]): Columns {
 }
 
 function fromColumns<T>(columns: Columns): T[] {
-  const fields = Object.keys(columns);
-  return (columns[fields[0]] ?? []).map(
-    (_, at) => Object.fromEntries(fields.map((field) => [field, columns[field][at]])) as T,
-  );
+  const fields = Object.entries(columns);
+  return (fields[0]?.[1] ?? []).map((_, at) => {
+    const row: Record<string, unknown> = {};
+    for (const [field, values] of fields) {
+      row[field] = values[at];
+    }
+    return row as T;
+  });
 }
 
 export async function packCatalog<Row extends object, SetRow extends object>(
