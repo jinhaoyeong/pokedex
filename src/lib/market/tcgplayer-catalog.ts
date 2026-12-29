@@ -84,8 +84,8 @@ type ReadProduct = {
 
 function readProduct(product: TcgplayerProduct): ReadProduct | null {
   const printed = product.extendedData?.find((entry) => entry.name === "Number")?.value;
-  if (!printed && !product.extendedData?.some((entry) => entry.name === "Rarity")) {
-    // Boxes, packs and other sealed products carry neither a number nor a rarity.
+  if (!printed && !product.extendedData?.some((entry) => /^(?:Rarity|HP|Card ?Type)$/.test(entry.name))) {
+    // Boxes, packs and other sealed products carry none of what is printed on a card.
     return null;
   }
   const notes = [...product.name.matchAll(/[([]([^)\]]+)[)\]]/g)].map((match) => match[1].trim());
@@ -166,9 +166,11 @@ function matchBySpecies(
   prints: Prints,
   speciesOf: SpeciesReader,
   knownSetId?: string | null,
+  isPossible: (setId: string) => boolean = () => true,
 ): GroupMatch | null {
   const products = soleBy(cards, (card) => speciesOf(card.title));
   const ranked = [...prints.sets]
+    .filter(([setId]) => isPossible(setId))
     .map(([setId, list]) => {
       const ours = soleBy(list, (print) => print.species);
       const shared = [...ours].filter(([species]) => products.has(species));
@@ -210,6 +212,8 @@ export function matchTcgplayerGroup(
   speciesOf: SpeciesReader,
   /** The set it was matched with before. Some sets are held twice, under two spellings of their id. */
   knownSetId?: string | null,
+  /** Decks reprint cards of older sets, so what the cards say is not always enough. */
+  isPossible: (setId: string) => boolean = () => true,
 ): GroupMatch | null {
   if (COPYING_GROUP.test(group.name)) {
     return null;
@@ -218,12 +222,15 @@ export function matchTcgplayerGroup(
   const isPromoGroup = PROMO_GROUP.test(group.name);
   const plain = cards.filter((card) => card.isPlain || (isPromoGroup && !card.isSpecial));
   if (plain.every((card) => !card.number)) {
-    return matchBySpecies(plain, prints, speciesOf, knownSetId);
+    return matchBySpecies(plain, prints, speciesOf, knownSetId, isPossible);
   }
 
   const votes = new Map<string, { same: number; different: number }>();
   for (const card of plain) {
     for (const print of prints.byNumber.get(card.number) ?? []) {
+      if (!isPossible(print.setId)) {
+        continue;
+      }
       const verdict = compare(print, card, speciesOf);
       if (verdict !== "unknown") {
         const vote = votes.get(print.setId) ?? { same: 0, different: 0 };

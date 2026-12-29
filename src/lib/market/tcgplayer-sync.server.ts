@@ -8,7 +8,7 @@ import { englishCardName } from "@/lib/english-card-name.server";
 import { resolveLocalizedSetEnglishName } from "@/lib/localized-set-market";
 import { catalogAsks, withCatalogHistory } from "@/lib/market/catalog-market";
 import { canonicalSnapshotSlug } from "@/lib/market/market-snapshot";
-import { catalogSetIdCandidates } from "@/lib/market/tcgdex-set-ids";
+import { catalogSetIdCandidates, isFormerSetId } from "@/lib/market/tcgdex-set-ids";
 import {
   cardsOfTcgplayerGroup,
   everyCardOfTcgplayerGroup,
@@ -64,6 +64,8 @@ const WRITE_BATCH = 500;
 const MIN_WHOLE_SHARE = 0.8;
 /** Fewer cards than this are a gift box, not a set worth its own page. */
 const MIN_NEW_SET_CARDS = 10;
+/** Released further apart than this, a group and a set only share a code or some cards. Promos run for years. */
+const MAX_APART_MS = 3 * 365 * DAY_MS;
 
 type Group = { groupId: number; name: string; publishedOn?: string };
 type StoredGroup = typeof tcgplayerGroups.$inferSelect;
@@ -125,7 +127,7 @@ async function loadPrints(language: Language) {
   return indexPrints(
     // Cards that came from a group are worked out from it again. A copy of a set
     // among them would leave the set itself unrecognised.
-    rows.filter((row) => !isSoldCardId(row.cardId) && !isOwnGroupSet(row.setId)).map((row): CatalogPrint => {
+    rows.filter((row) => !isSoldCardId(row.cardId) && !isOwnGroupSet(row.setId) && !isFormerSetId(row.setId)).map((row): CatalogPrint => {
       const printed = row.localizedName ?? row.name;
       return {
         slug: canonicalSnapshotSlug(language, row.cardId),
@@ -354,13 +356,67 @@ async function addLeftovers(match: GroupMatch, products: TcgplayerProduct[], pri
   };
 }
 
+/**
+ * The code of the Charizard deck "sC" is also that of Shiny Collection in
+ * TCGdex, which lists no cards for it. The deck's cards were filed there, so the
+ * set gets the deck's name. The real Shiny Collection is TCGplayer's own group.
+ */
+async function nameCharizardDeck() {
+  const name = "Charizard Starter Set VMAX";
+  const isShinyCollection = and(eq(pokemonSetsDict.setId, "SC"), eq(pokemonSetsDict.languageCode, "ja"), eq(pokemonSetsDict.releaseDate, "2013-02-01"));
+  const [renamed] = await getDb()
+    .update(pokemonSetsDict)
+    .set({ name, englishName: name, series: "", releaseDate: "2020-03-27", searchText: `${name} sc`.toLowerCase() })
+    .where(isShinyCollection)
+    .returning({ setId: pokemonSetsDict.setId });
+  if (renamed) {
+    await getDb()
+      .update(cardsCatalog)
+      .set({ releaseYear: 2020 })
+      .where(and(eq(cardsCatalog.setId, "SC"), eq(cardsCatalog.languageCode, "ja")));
+  }
+}
+
+/** Which Japanese sets a group can be: not one of another time, nor one that belongs to the group with its code. */
+async function readSetOwners(stored: Iterable<StoredGroup>) {
+  const released = new Map(
+    (
+      await getDb()
+        .select({ setId: pokemonSetsDict.setId, releaseDate: pokemonSetsDict.releaseDate })
+        .from(pokemonSetsDict)
+        .where(eq(pokemonSetsDict.languageCode, "ja"))
+    ).map(({ setId, releaseDate }) => [setId, Date.parse(releaseDate)]),
+  );
+  const owners = new Map<string, number>();
+  const note = (group: { groupId: number; name: string }, setId: string | null) => {
+    if (setId && groupSetCode(group.name)?.toLowerCase() === setId.toLowerCase()) {
+      owners.set(setId, group.groupId);
+    }
+  };
+  const canBe = (group: Group, setId: string) => {
+    // Groups without a date of their own carry the minute the file was made.
+    const publishedAt = /T00:00:00$/.test(group.publishedOn ?? "") ? Date.parse(group.publishedOn!) : NaN;
+    const isOtherTime = Math.abs(publishedAt - (released.get(setId) ?? NaN)) > MAX_APART_MS;
+    return !isOtherTime && !isFormerSetId(setId) && (owners.get(setId) ?? group.groupId) === group.groupId;
+  };
+  for (const group of stored) {
+    note(group, group.setId);
+  }
+  return { canBe, note, isOwned: (setId: string) => owners.has(setId) };
+}
+
 /** A main set, such as "ME07: Flowing Fists", which the card catalogs list themselves once it is out. */
-function isAwaited(group: Group, language: Language, prints: NonNullable<Awaited<ReturnType<typeof loadPrints>>>) {
+function isAwaited(
+  group: Group,
+  language: Language,
+  prints: NonNullable<Awaited<ReturnType<typeof loadPrints>>>,
+  isOwned: (setId: string) => boolean,
+) {
   if (language === "en") {
     return /^[A-Z]+\d+:/.test(group.name);
   }
   const code = groupSetCode(group.name)?.toLowerCase();
-  return Boolean(code) && [...prints.sets.keys()].some((setId) => setId.toLowerCase() === code);
+  return Boolean(code) && [...prints.sets.keys()].some((setId) => setId.toLowerCase() === code && !isOwned(setId));
 }
 
 /** Most Japanese sets come without pictures or rarities, and the product matched to a card has both. */
@@ -476,6 +532,8 @@ export async function syncTcgplayerPrices({
     elapsedMs: 0,
   };
   const stored = new Map((await db.select().from(tcgplayerGroups)).map((row) => [row.groupId, row]));
+  await nameCharizardDeck();
+  const { canBe, note, isOwned } = await readSetOwners(stored.values());
   const species = new Map<string, string | null>();
   const speciesOf = (title: string) => {
     if (!species.has(title)) {
@@ -491,7 +549,9 @@ export async function syncTcgplayerPrices({
   for (const { id: categoryId, language } of CATEGORIES) {
     const allGroups = await readResults<Group>(`tcgplayer/${categoryId}/groups`);
     for (const group of allGroups) {
-      const needsProducts = productsAreDue(group, stored.get(group.groupId), language, nowMs);
+      const setId = stored.get(group.groupId)?.setId;
+      const isMisfiled = language === "ja" && Boolean(setId) && !canBe(group, setId!);
+      const needsProducts = isMisfiled || productsAreDue(group, stored.get(group.groupId), language, nowMs);
       if (needsProducts || (stored.get(group.groupId)?.setId && !isCurrent(stored.get(group.groupId)))) {
         due.push({ group, needsProducts, categoryId, language, allGroups });
       }
@@ -534,17 +594,19 @@ export async function syncTcgplayerPrices({
               ? (thinSets.get(plainSetName(groupSetCode(group.name) ?? "")) ?? thinSets.get(plainSetName(group.name)))
               : undefined;
           match =
-            (thinSet && (await addSetFromGroup(thinSet, products))) ??
-            matchTcgplayerGroup(group, products, prints, speciesOf, known?.setId);
+            (thinSet && canBe(group, thinSet.setId) ? await addSetFromGroup(thinSet, products) : null) ??
+            matchTcgplayerGroup(group, products, prints, speciesOf, known?.setId, (setId) =>
+              language === "en" || canBe(group, setId),
+            );
           const newSet = !match && language === "ja" ? newSetOf(group, allGroups, prints) : null;
           if (newSet) {
             match = await addSetFromGroup(newSet, products);
           }
-          if (!match && known?.setId && !isOwnGroupSet(known.setId)) {
+          if (!match && known?.setId && !isOwnGroupSet(known.setId) && (language === "en" || canBe(group, known.setId))) {
             // Which card is which was settled once, for example when the set was taken from this group.
             match = { setId: known.setId, products: known.products };
           }
-          if (!match && !isAwaited(group, language, prints)) {
+          if (!match && !isAwaited(group, language, prints, isOwned)) {
             match = await addOwnSet(group, language, products);
           }
           if (thinSet && match) {
@@ -553,6 +615,9 @@ export async function syncTcgplayerPrices({
           if (match && language === "ja") {
             await fillFacts(match, products);
             match = await addLeftovers(match, products, prints.sets.get(match.setId) ?? []);
+          }
+          if (match && language === "ja") {
+            note(group, match.setId);
           }
           productsAt = new Date(nowMs);
         }

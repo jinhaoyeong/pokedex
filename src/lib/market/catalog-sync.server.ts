@@ -319,7 +319,7 @@ export async function syncJapaneseCatalog({ forMs }: { forMs: number }): Promise
       .from(cardsCatalog)
       .where(and(eq(cardsCatalog.languageCode, "ja"), notLike(cardsCatalog.cardId, "official-%"))),
     getDb()
-      .select({ setId: pokemonSetsDict.setId })
+      .select({ setId: pokemonSetsDict.setId, name: pokemonSetsDict.name, total: pokemonSetsDict.total })
       .from(pokemonSetsDict)
       .where(eq(pokemonSetsDict.languageCode, "ja")),
   ]);
@@ -329,8 +329,17 @@ export async function syncJapaneseCatalog({ forMs }: { forMs: number }): Promise
     held.set(setId, (held.get(setId) ?? 0) + 1);
   }
 
+  // TCGdex renames sets now and then ("sn11" became "SM11"), and saving both listed every card twice.
+  const isRenamed = ({ id, name, cardCount: { total } }: JapaneseSetBrief) =>
+    !held.get(id) &&
+    named.some(
+      (other) =>
+        other.setId !== id &&
+        (other.setId.toLowerCase() === id.toLowerCase() || (other.name === name && other.total === total)) &&
+        (held.get(other.setId) ?? 0) >= total,
+    );
   const short = sets.filter(
-    (set) => !known.has(set.id) || (held.get(set.id) ?? 0) < set.cardCount.total,
+    (set) => (!known.has(set.id) || (held.get(set.id) ?? 0) < set.cardCount.total) && !isRenamed(set),
   );
   const result: CatalogSyncResult = { sets: sets.length, filled: [], failed: [], remaining: 0 };
   let next = 0;

@@ -63,6 +63,32 @@ test("a set held under two spellings stays matched with the one it had before", 
   assert.equal(Object.keys(match("SM3+")!.products).length, 4);
 });
 
+test("a deck is not filed as the set whose cards it reprints when that set cannot be it", () => {
+  const names = ["Pikachu", "Mew", "Eevee", "Zekrom"];
+  const prints = indexPrints(
+    names.map((species, at) => ({
+      slug: `ja--SEK-00${at + 1}`,
+      language: "ja" as const,
+      setId: "SEK",
+      collectorNumber: `00${at + 1}`,
+      name: species,
+      species,
+    })),
+  );
+  const products = names.map((name, at) => listed(at + 1, name, `00${at + 1}/020`));
+  const match = (isPossible?: (setId: string) => boolean) =>
+    matchTcgplayerGroup({ name: "Battle Starter Deck" }, products, prints, (title) => title, null, isPossible)?.setId;
+  assert.equal(match(), "SEK");
+  assert.equal(match((setId) => setId !== "SEK"), undefined);
+});
+
+test("a card sold without a number or a rarity is still a card, and a box is not", () => {
+  const facts = (name: string, value: string) => ({ productId: 1, name: "Rattata", extendedData: [{ name, value }] });
+  assert.equal(everyCardOfTcgplayerGroup([facts("HP", "50")]).length, 1);
+  assert.equal(everyCardOfTcgplayerGroup([facts("CardType", "Trainer")]).length, 1);
+  assert.equal(everyCardOfTcgplayerGroup([facts("Description", "10 packs")]).length, 0);
+});
+
 test("a set's unrecognisable cards are replaced by the ones it is sold with, and only those", () => {
   const ours = (number: string, name: string, hasPicture: boolean) => ({
     slug: `ja--VS1-${number}`,

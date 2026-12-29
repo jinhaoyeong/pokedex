@@ -18,7 +18,7 @@ import {
   saveLookup,
 } from "@/lib/market/live-market-lookup.server";
 import { psaFromPokeInvest } from "@/lib/market/market-crawler.server";
-import { pauseLookups, SEARCHES_KEPT, takeLookup } from "@/lib/market/market-lookup-allowance.server";
+import { pauseLookups, searchesKeptFromSweep, takeLookup } from "@/lib/market/market-lookup-allowance.server";
 import { isFreshTimestamp, mergeSnapshotPsa } from "@/lib/market/market-snapshot";
 import { loadSnapshots } from "@/lib/market/market-snapshot-reader.server";
 import { writeSnapshot } from "@/lib/market/market-snapshot-store.server";
@@ -43,7 +43,7 @@ import { isOwnGroupSet } from "@/lib/market/tcgplayer-catalog";
 import type { TcgCard } from "@/types/pokemon";
 
 /**
- * Uses the day's leftover free searches to give every card its PSA 10 price and
+ * Uses the free searches visitors do not need to give every card its PSA 10 price and
  * PSA total, the most valuable first. One search answers for a block of a set,
  * so the whole catalog takes weeks instead of years. Every other grade still
  * comes when a card is opened, or from the key's monthly calls.
@@ -231,7 +231,7 @@ export async function sweepSlabSummaries({
   maxSearches = Infinity,
   pokeInvest = createPokeInvestLookup(0, () => [], {
     timeoutMs: REQUEST_TIMEOUT_MS,
-    take: (kind) => takeLookup(kind, { keepSearches: SEARCHES_KEPT.fromDailyFill }),
+    take: (kind) => takeLookup(kind, { keepSearches: searchesKeptFromSweep() }),
     refused: pauseLookups,
   }),
 }: {

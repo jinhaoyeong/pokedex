@@ -5,7 +5,9 @@ import {
   keyCallCeiling,
   keyCallsUsed,
   noteKeyCalls,
+  pauseLookups,
   remainingLookups,
+  searchesKeptFromSweep,
   takeKeyCalls,
   takeLookup,
 } from "../src/lib/market/market-lookup-allowance.server";
@@ -105,6 +107,17 @@ test("the month's calls last the month: visitors may run ahead of the pace, the 
   assert.equal(await takeKeyCalls(35, day(31)), true);
   assert.equal(await takeKeyCalls(35, day(31)), false, "never past what is kept for visitors");
   assert.equal(await keyCallsUsed(Date.UTC(2027, 1, 1)), 0, "a new month starts again");
+});
+
+test("the PSA sweep takes an even share of the day's searches, and a refusal outlasts midnight", async () => {
+  const at = (hour: number) => Date.UTC(2027, 4, 5, hour, 30);
+  assert.deepEqual([1, 7, 13, 18, 22, 23].map((hour) => 290 - searchesKeptFromSweep(at(hour))), [24, 96, 169, 170, 250, 250]);
+
+  assert.equal(await takeLookup("search", { nowMs: at(22) }), true);
+  await pauseLookups("search", 2.5 * 60 * 60_000, at(22));
+  assert.equal(await takeLookup("search", { nowMs: at(23) }), false);
+  assert.equal(await takeLookup("search", { nowMs: at(24) }), false, "PokeInvest asked for longer than the day");
+  assert.equal(await takeLookup("search", { nowMs: at(48) }), true);
 });
 
 test("with a key, a card is asked for by TCGplayer's number and PokeInvest's own count is kept", async (t) => {

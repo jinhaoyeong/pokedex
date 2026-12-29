@@ -20,6 +20,7 @@ import {
 } from "@/lib/simplified-chinese-catalog";
 import { compareTcgSetsForDisplay } from "@/lib/set-display-sort";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
+import { isFormerSetId } from "@/lib/market/tcgdex-set-ids";
 import { isPokemonTcgPocketSet } from "@/lib/pokemon-tcg/tcg-pocket";
 import type { CardLanguageCode, CardLanguageFilter, TcgSet } from "@/types/pokemon";
 
@@ -309,7 +310,7 @@ async function readSetsFromDatabase(language: CardLanguageFilter) {
 
       if (rows.length) {
         const sets = withSimplifiedChineseSetSupplements(
-          withJapaneseSetSupplements(rows.map(rowToTcgSet), language),
+          withJapaneseSetSupplements(rows.filter((row) => !isFormerSetId(row.setId)).map(rowToTcgSet), language),
           language,
         );
 
@@ -359,7 +360,7 @@ async function searchSetsInDatabaseRows(
 
       const sets = mergeSimplifiedChineseSupplementSearchResults(
         mergeJapaneseSupplementSearchResults(
-          rows.map(rowToTcgSet),
+          rows.filter((row) => !isFormerSetId(row.setId)).map(rowToTcgSet),
           query,
           language,
           limit,

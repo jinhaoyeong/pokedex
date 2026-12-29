@@ -6,7 +6,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
 
-import { cardsCatalog } from "@/db/schema";
+import { cardsCatalog, pokemonSetsDict } from "@/db/schema";
 import { getDb, isDatabaseConfigured } from "@/db/client";
 import { LANGUAGE_LABELS } from "@/lib/search-constants";
 import { withSearchBudget } from "@/lib/search-deadline";
@@ -201,6 +201,18 @@ function lookupLocalCardsIndexBySlug(slug: string) {
   }
 }
 
+/** A catalog row only holds its set's code ("SGG"), which is all a card has until its set is looked up. */
+export function withSetName(
+  card: TcgCard,
+  setCode: string,
+  set: { name: string; englishName: string | null } | null | undefined,
+): TcgCard {
+  const isNamed = card.setEnglishName && card.setEnglishName !== setCode;
+  return isNamed || !set?.englishName || !/[A-Za-z]{3}/.test(set.englishName)
+    ? card
+    : { ...card, setName: set.name, setLocalizedName: set.name, setEnglishName: set.englishName };
+}
+
 export async function lookupCardInIndexBySlug(slug: string) {
   const local = lookupLocalCardsIndexBySlug(slug);
   if (local) {
@@ -214,8 +226,18 @@ export async function lookupCardInIndexBySlug(slug: string) {
   try {
     const row = await withSearchBudget(
       getDb()
-        .select()
+        .select({
+          card: cardsCatalog,
+          set: { name: pokemonSetsDict.name, englishName: pokemonSetsDict.englishName },
+        })
         .from(cardsCatalog)
+        .leftJoin(
+          pokemonSetsDict,
+          and(
+            eq(pokemonSetsDict.setId, cardsCatalog.setId),
+            eq(pokemonSetsDict.languageCode, cardsCatalog.languageCode),
+          ),
+        )
         .where(eq(cardsCatalog.slug, slug))
         .limit(1)
         .then((rows) => rows[0] ?? null),
@@ -223,7 +245,7 @@ export async function lookupCardInIndexBySlug(slug: string) {
       null,
     );
 
-    return physicalCatalogCard(row ? rowToCard(row) : null);
+    return physicalCatalogCard(row ? withSetName(rowToCard(row.card), row.card.setCode, row.set) : null);
   } catch {
     return null;
   }

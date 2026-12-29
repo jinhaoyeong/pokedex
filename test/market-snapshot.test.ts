@@ -15,7 +15,8 @@ import {
   type SnapshotMarket,
 } from "../src/lib/market/market-snapshot";
 import { marketFromCatalogPrice } from "../src/lib/market/catalog-market";
-import { catalogSlugCandidates, resolveTcgdexSetId } from "../src/lib/market/tcgdex-set-ids";
+import { catalogSetIdCandidates, catalogSlugCandidates, isFormerSetId, resolveTcgdexSetId } from "../src/lib/market/tcgdex-set-ids";
+import { withSetName } from "../src/lib/pokemon-cards-index.server";
 import { displayableListPriceUsd } from "../src/lib/price/list-price-trust";
 import {
   crawlCard,
@@ -211,6 +212,22 @@ test("a TCGdex link finds the card under the id the catalog stores it by", () =>
   assert.equal(catalogSlugCandidates("swsh7-215")[0], "swsh7-215");
   assert.deepEqual(catalogSlugCandidates("ja--SV8a-205"), ["ja--SV8a-205"]);
   finds("ja--SM5p-054", "ja--SM5+-054");
+  // TCGdex renamed these, and each card is stored under both names.
+  assert.deepEqual(catalogSlugCandidates("ja--sn11-029"), ["ja--sn11-029", "ja--SM11-029"]);
+  assert.deepEqual(catalogSlugCandidates("ja--M2a-223"), ["ja--M2a-223", "ja--M2A-223"]);
+  assert.deepEqual(catalogSetIdCandidates("sn11"), ["SM11", "sn11"]);
+  assert.equal(catalogSetIdCandidates("sm11")[0], "sm11", "the English set is another one");
+  assert.deepEqual(["SM11", "sn11", "sm11"].map(isFormerSetId), [false, true, false]);
+});
+
+test("a card shows its set's name where the catalog only has the code, and never a printed Japanese one", () => {
+  const card = { name: "Gengar V", setCode: "SGG", setName: "SGG", setEnglishName: "SGG" } as TcgCard;
+  const deck = { name: "Gengar VMAX High-Class Deck", englishName: "Gengar VMAX High-Class Deck" };
+  assert.equal(withSetName(card, "SGG", deck).setEnglishName, deck.englishName);
+  assert.equal(withSetName(card, "SGG", null), card);
+  assert.equal(withSetName(card, "SGG", { name: "ダークラッシュ", englishName: "ダークラッシュ" }), card);
+  const named = { ...card, setEnglishName: "Miracle Twin" };
+  assert.equal(withSetName(named, "SM11", { name: "ミラクルツイン", englishName: "Tag Bolt" }), named);
 });
 
 test("a real price is shown even where the catalog had only guessed one", () => {

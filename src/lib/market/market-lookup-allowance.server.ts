@@ -17,6 +17,21 @@ const DAILY_LIMIT: Record<PokeInvestAllowance, number> = { search: 290, answers:
 /** Searches each kind of background use leaves over, so opening a card can still look it up. */
 export const SEARCHES_KEPT = { fromSearchPages: 120, fromDailyFill: 40 } as const;
 const DEFAULT_PAUSE_MS = 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** From this hour the day's visitors have had their share, and the rest is free to use. */
+export const LAST_HOURS_FROM_UTC = 22;
+
+/**
+ * Searches the PSA sweep leaves alone at this hour. It takes an even share of the
+ * day as it goes, because PokeInvest's own day does not start at midnight UTC and
+ * everything saved for the last hours was refused there.
+ */
+export function searchesKeptFromSweep(nowMs = Date.now()) {
+  const hour = new Date(nowMs).getUTCHours();
+  return hour >= LAST_HOURS_FROM_UTC
+    ? SEARCHES_KEPT.fromDailyFill
+    : Math.max(SEARCHES_KEPT.fromSearchPages, DAILY_LIMIT.search - Math.floor((DAILY_LIMIT.search * (hour + 1)) / 24));
+}
 
 /** With a free key every call except a search counts towards this, until the first of the month. */
 const KEY_MONTHLY_CALLS = 1_000;
@@ -142,16 +157,24 @@ export async function pauseLookups(
   retryAfterMs: number | null,
   nowMs = Date.now(),
 ) {
-  const budget = budgetFor(kind, nowMs);
+  const untilMs = nowMs + (retryAfterMs ?? DEFAULT_PAUSE_MS);
+  // Each day has a row of its own, and a pause can last into the next one.
+  const rows = new Map<string, { kind: string; day: string }>();
+  for (let at = nowMs; at < untilMs + DAY_MS; at += DAY_MS) {
+    const { kind: counted, day } = budgetFor(kind, Math.min(at, untilMs));
+    rows.set(day, { kind: counted, day });
+  }
   if (!isDatabaseConfigured()) {
-    localUsage.set(`${budget.kind}:${budget.day}`, Number.POSITIVE_INFINITY);
+    for (const row of rows.values()) {
+      localUsage.set(`${row.kind}:${row.day}`, Number.POSITIVE_INFINITY);
+    }
     return;
   }
-  const pausedUntil = new Date(nowMs + (retryAfterMs ?? DEFAULT_PAUSE_MS));
+  const pausedUntil = new Date(untilMs);
   await withCacheDb((db) =>
     db
       .insert(marketLookupUsage)
-      .values({ kind: budget.kind, day: budget.day, used: 1, pausedUntil })
+      .values([...rows.values()].map((row) => ({ ...row, used: 0, pausedUntil })))
       .onConflictDoUpdate({
         target: [marketLookupUsage.kind, marketLookupUsage.day],
         set: { pausedUntil },

@@ -13,6 +13,7 @@ import {
   toStoredSnapshot,
   type StoredSnapshot,
 } from "@/lib/market/market-snapshot-store.server";
+import { renamedSlug } from "@/lib/market/tcgdex-set-ids";
 import type { CardLanguageFilter } from "@/types/pokemon";
 
 /**
@@ -59,24 +60,35 @@ export async function loadSnapshots(
     return found;
   }
 
+  const asked = [...slugs, ...slugs.flatMap((slug) => renamedSlug(slug) ?? [])];
   const rows = await withCacheDb(
     (db) =>
       db
         .select()
         .from(marketSnapshots)
-        .where(or(inArray(marketSnapshots.slug, slugs), inArray(marketSnapshots.catalogSlug, slugs))),
+        .where(or(inArray(marketSnapshots.slug, asked), inArray(marketSnapshots.catalogSlug, slugs))),
     { timeoutMs },
   );
   if (!rows) {
     return isDatabaseConfigured() ? null : found;
   }
   const wanted = new Set(slugs);
+  const underOtherName = new Map<string, StoredSnapshot>();
   for (const row of rows) {
     const snapshot = fromPublished(row, nowMs);
+    const renamed = renamedSlug(row.slug);
+    if (snapshot?.psa && renamed) {
+      underOtherName.set(renamed, snapshot);
+    }
     for (const key of [row.catalogSlug, row.slug]) {
       if (snapshot && key && wanted.has(key)) {
         found.set(key, snapshot);
       }
+    }
+  }
+  for (const [slug, snapshot] of underOtherName) {
+    if (wanted.has(slug) && !found.get(slug)?.psa) {
+      found.set(slug, snapshot);
     }
   }
   return found;

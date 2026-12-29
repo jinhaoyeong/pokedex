@@ -49,12 +49,29 @@ export function resolveTcgdexSetId(setId: string, knownIds: ReadonlySet<string>)
 
 const CATALOG_SET_IDS = new Map(Object.entries(TCGDEX_SET_IDS).map(([id, tcgdexId]) => [tcgdexId, id]));
 
+/** Japanese sets TCGdex has renamed. We hold both, and only the name of today is shown and priced. */
+const FORMER_SET_IDS: Record<string, string> = { M2a: "M2A", SM10a: "sn10a", SM11: "sn11", SV1a: "sv1a" };
+const RENAMED_SETS = new Map(Object.entries(FORMER_SET_IDS).flatMap((ids) => ids.map((id) => [id, ids] as const)));
+
+export const isFormerSetId = (setId: string) => (RENAMED_SETS.get(setId)?.[0] ?? setId) !== setId;
+
+/** The slug a Japanese card of a renamed set has under its other name. */
+export function renamedSlug(slug: string): string | undefined {
+  const [, setId, rest] = slug.match(/^ja--([A-Za-z0-9]+)(-.+)$/) ?? [];
+  const other = RENAMED_SETS.get(setId)?.find((id) => id !== setId);
+  return other && `ja--${other}${rest}`;
+}
+
 /** The ids an English set may be stored under when a link names it the way TCGdex does (`me06` for `me6`). */
 export function catalogSetIdCandidates(setId: string): string[] {
   // TCGdex lists the Japanese "+" subsets twice. Pictures and prices are under the "+", whose `sm` can be small.
   if (/^sm\d[+p]$/i.test(setId)) {
     const number = setId[2];
     return [`SM${number}+`, `sm${number}+`, `SM${number}p`];
+  }
+  const renamed = RENAMED_SETS.get(setId);
+  if (renamed) {
+    return [...renamed];
   }
   const unpadded = setId.replace(/^([a-z]+)0(?=\d)/, "$1");
   const ids = [CATALOG_SET_IDS.get(setId), unpadded.replace(".5", "pt5"), unpadded.replace(".5", "5"), setId];
@@ -72,7 +89,8 @@ export function catalogSlugCandidates(slug: string): string[] {
     return [...new Set([slug, ...catalogSetIdCandidates(japanese[1]).map((set) => `ja--${set}${japanese[2]}`)])];
   }
   if (slug.includes("--") || at < 1) {
-    return [slug];
+    const renamed = renamedSlug(slug);
+    return renamed ? [slug, renamed] : [slug];
   }
   const setId = slug.slice(0, at);
   const number = slug.slice(at + 1);
